@@ -1,0 +1,241 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { projectIdPattern } from "./project-types.js";
+import type { ProjectDraft, ProjectInput } from "./project-types.js";
+import { StoryboardError } from "./storyboard-generator.js";
+import type { Cursor, openProjects } from "./projects.js";
+
+const maxBodyBytes = 256 * 1024;
+
+class RequestError extends Error {
+  constructor(public status: number, public code: string, message: string, public details?: object) {
+    super(message);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function invalidInput(message: string): never {
+  throw new RequestError(422, "INVALID_PROJECT_INPUT", message);
+}
+
+function normalizeDraft(value: unknown) {
+  if (!isRecord(value) || Object.keys(value).some(key => !["title", "input", "notes", "formatSourceStoryboardVersionId"].includes(key))) {
+    return invalidInput("Provide a title, input or notes for the project.");
+  }
+
+  const title = value.title === undefined ? "Untitled video" : value.title;
+  if (typeof title !== "string" || !title.trim() || [...title.trim()].length > 120) {
+    return invalidInput("Enter a title with 1 to 120 characters.");
+  }
+  if (value.formatSourceStoryboardVersionId !== undefined && value.formatSourceStoryboardVersionId !== null) {
+    throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Reusable formats are not available yet.");
+  }
+
+  const input = value.input === undefined ? { kind: "topic", text: "" } : value.input;
+  if (!isRecord(input) || Object.keys(input).some(key => !["kind", "text"].includes(key))) {
+    return invalidInput("Provide an input type and text.");
+  }
+  const { kind, text } = input;
+  if (kind !== "topic" && kind !== "notes" && kind !== "script") {
+    return invalidInput("Choose topic, notes or script for the input type.");
+  }
+
+  const notes = value.notes === undefined ? "" : value.notes;
+  if (typeof text !== "string" || typeof notes !== "string") return invalidInput("Input and notes must be text.");
+  if ([...text].length > 20000 || [...notes].length > 20000) {
+    throw new RequestError(422, "INPUT_TOO_LONG", "Limit the input and notes to 20,000 characters each.");
+  }
+  return { title: title.trim(), input: { kind, text } satisfies ProjectInput, notes };
+}
+
+function normalizePatch(value: unknown): { revision: number; edits: Partial<ProjectDraft> } {
+  if (!isRecord(value)) return invalidInput("Provide the draft revision and at least one field to save.");
+  const { baseDraftRevision, ...fields } = value;
+  if (typeof baseDraftRevision !== "number" || !Number.isSafeInteger(baseDraftRevision) ||
+      baseDraftRevision < 1 || Object.keys(fields).length === 0) {
+    return invalidInput("Provide the draft revision and at least one field to save.");
+  }
+  const normalized = normalizeDraft(fields);
+  const edits: Partial<ProjectDraft> = {};
+  if ("title" in fields) edits.title = normalized.title;
+  if ("input" in fields) edits.input = normalized.input;
+  if ("notes" in fields) edits.notes = normalized.notes;
+  return { revision: baseDraftRevision, edits };
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    request.resume();
+    throw new RequestError(415, "JSON_CONTENT_TYPE_REQUIRED", "Send an application/json request.");
+  }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > maxBodyBytes) {
+      request.resume();
+      throw new RequestError(413, "REQUEST_TOO_LARGE", "The project data is too large.");
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    throw new RequestError(400, "INVALID_JSON", "Send a valid JSON request.");
+  }
+}
+
+function parseCursor(value: string | null): Cursor | undefined {
+  if (value === null) return;
+  try {
+    if (!/^[\w-]{1,150}$/.test(value)) throw new Error();
+    const cursor = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (Array.isArray(cursor) && cursor.length === 2 && Number.isSafeInteger(cursor[0]) &&
+        cursor[0] >= 0 && typeof cursor[1] === "string" && projectIdPattern.test(cursor[1])) {
+      return { updatedAtMs: cursor[0], id: cursor[1] };
+    }
+  } catch {
+    // Invalid cursors use the same error as malformed pagination parameters below.
+  }
+  throw new RequestError(400, "INVALID_CURSOR", "Use the cursor provided by the project list.");
+}
+
+export function projectApi(store: ReturnType<typeof openProjects>) {
+  return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string) {
+    const root = "/api/v1/projects";
+    const collection = url.pathname === root;
+    const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
+    const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs)$/.exec(url.pathname);
+    const storyboardResource = /^\/api\/v1\/(jobs|storyboards)\/([^/]+)$/.exec(url.pathname);
+    const head = request.method === "HEAD";
+    const read = request.method === "GET" || head;
+    function write(status: number, payload: string) {
+      response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(head ? undefined : payload);
+    }
+
+    try {
+      if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
+          (storyboardPost && request.method === "POST")) {
+        if (request.headers.origin !== `http://${host}`) {
+          request.resume();
+          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
+        }
+        if (draftMatch) {
+          const id = draftMatch[1];
+          if (!projectIdPattern.test(id)) {
+            request.resume();
+            throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          }
+          const { revision, edits } = normalizePatch(await readJson(request));
+          const result = store.saveDraft(id, revision, edits);
+          if (result.kind === "not_found") {
+            throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          }
+          if (result.kind === "conflict") {
+            throw new RequestError(409, "DRAFT_REVISION_CONFLICT", "A newer draft is already saved.", {
+              currentDraftRevision: result.currentDraftRevision,
+              projectUrl: `${root}/${id}`,
+            });
+          }
+          return write(200, JSON.stringify(result.project));
+        }
+
+        const key = request.headers["idempotency-key"];
+        if (typeof key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(key)) {
+          request.resume();
+          throw new RequestError(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
+        }
+        if (storyboardPost) {
+          const id = storyboardPost[1];
+          if (!projectIdPattern.test(id)) throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          const body = await readJson(request);
+          if (storyboardPost[2] === "render-jobs") {
+            if (!isRecord(body) || Object.keys(body).length !== 1 ||
+                typeof body.storyboardVersionId !== "string" || !projectIdPattern.test(body.storyboardVersionId)) {
+              throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose the storyboard version to generate.");
+            }
+            const result = store.renders.enqueue(id, body.storyboardVersionId, key);
+            response.setHeader("Location", result.location);
+            return write(202, result.json);
+          }
+          if (storyboardPost[2] === "storyboard-revisions") {
+            if (!isRecord(body) || Object.keys(body).some(key => !["baseStoryboardVersionId", "instruction", "targetSceneId"].includes(key)) ||
+                typeof body.baseStoryboardVersionId !== "string" || !projectIdPattern.test(body.baseStoryboardVersionId) ||
+                typeof body.instruction !== "string" || !body.instruction.trim() || [...body.instruction.trim()].length > 4000 ||
+                (body.targetSceneId !== undefined && (typeof body.targetSceneId !== "string" || body.targetSceneId.length < 1 || body.targetSceneId.length > 120))) {
+              throw new RequestError(422, "INVALID_STORYBOARD_INPUT", "Provide the storyboard version and an instruction of up to 4,000 characters.");
+            }
+            const result = store.storyboards.enqueue(id, {
+              baseStoryboardVersionId: body.baseStoryboardVersionId, instruction: body.instruction.trim(),
+              targetSceneId: typeof body.targetSceneId === "string" ? body.targetSceneId : null,
+            }, key, store.get);
+            response.setHeader("Location", result.location);
+            return write(202, result.json);
+          }
+          if (!isRecord(body) || Object.keys(body).length !== 2 ||
+              typeof body.baseDraftRevision !== "number" || !Number.isSafeInteger(body.baseDraftRevision) || body.baseDraftRevision < 1 ||
+              (body.expectedStoryboardVersionId !== null &&
+                (typeof body.expectedStoryboardVersionId !== "string" || !projectIdPattern.test(body.expectedStoryboardVersionId)))) {
+            throw new RequestError(422, "INVALID_STORYBOARD_INPUT", "Provide the saved revision and expected storyboard version.");
+          }
+          const result = store.storyboards.enqueue(id, {
+            baseDraftRevision: body.baseDraftRevision, expectedStoryboardVersionId: body.expectedStoryboardVersionId,
+          }, key, store.get);
+          response.setHeader("Location", result.location);
+          return write(202, result.json);
+        }
+        const draft = normalizeDraft(await readJson(request));
+        const result = store.create(draft, key);
+        if (!result) throw new RequestError(409, "IDEMPOTENCY_KEY_REUSED", "This key was used with different project input.");
+        response.setHeader("Location", result.location);
+        return write(result.status, result.json);
+      }
+
+      if (!read || draftMatch || storyboardPost) {
+        request.resume();
+        response.setHeader("Allow", draftMatch ? "PATCH" : storyboardPost ? "POST" : collection ? "GET, HEAD, POST" : "GET, HEAD");
+        throw new RequestError(405, "METHOD_NOT_ALLOWED", "This method is not available for this route.");
+      }
+      if (storyboardResource) {
+        const [, resource, id] = storyboardResource;
+        const result = projectIdPattern.test(id) &&
+          (resource === "jobs" ? (store.renders.get(id) ?? store.storyboards.getJob(id)) : store.storyboards.getVersion(id));
+        if (!result) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
+          "This storyboard resource could not be found.");
+        return write(200, JSON.stringify(result));
+      }
+      if (collection) {
+        const rawLimit = url.searchParams.get("limit") ?? "20";
+        const limit = Number(rawLimit);
+        if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
+          throw new RequestError(400, "INVALID_LIMIT", "Choose a project list limit from 1 to 50.");
+        }
+        return write(200, JSON.stringify(store.list(limit, parseCursor(url.searchParams.get("cursor")))));
+      }
+
+      const id = url.pathname.slice(root.length + 1);
+      const project = projectIdPattern.test(id) ? store.get(id) : undefined;
+      if (!project) throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+      write(200, JSON.stringify(project));
+    } catch (error) {
+      if (request.aborted || response.destroyed) return;
+      if (error instanceof StoryboardError) {
+        const status = (error.code === "PROJECT_NOT_FOUND" || error.code === "VERSION_NOT_FOUND") ? 404 : error.code === "STORYBOARD_UNAVAILABLE" ? 503 :
+          error.code.endsWith("CONFLICT") || error.code === "IDEMPOTENCY_KEY_REUSED" ? 409 : 422;
+        error = new RequestError(status, error.code, error.message);
+      }
+      if (!(error instanceof RequestError)) {
+        console.error("Project request failed.", response.getHeader("X-Request-Id"));
+      }
+      const failure = error instanceof RequestError ? error :
+        new RequestError(500, "PROJECT_REQUEST_FAILED", "The studio could not complete the project request.");
+      write(failure.status, JSON.stringify({ error: {
+        code: failure.code, message: failure.message, retryable: failure.status === 500,
+        requestId: response.getHeader("X-Request-Id"), details: failure.details,
+      } }));
+    }
+  };
+}

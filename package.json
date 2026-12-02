@@ -1,0 +1,35 @@
+{
+  "name": "teachscene-ai",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "npm run build && npm start",
+    "build": "node scripts/build.mjs",
+    "start": "node --env-file-if-exists=.env dist/server.mjs",
+    "typecheck": "tsc --project tsconfig.json",
+    "prototype": "node --env-file-if-exists=.env prototype/run.mjs",
+    "test": "node --test prototype/*.test.mjs"
+  },
+  "dependencies": {
+    "@remotion/bundler": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "microsoft-cognitiveservices-speech-sdk": "1.53.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.548"
+  },
+  "devDependencies": {
+    "@fontsource-variable/hanken-grotesk": "5.3.0",
+    "@fontsource/space-mono": "5.3.0",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.1",
+    "tailwindcss": "3.4.19",
+    "typescript": "7.0.2"
+  }
+}

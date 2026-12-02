@@ -1,0 +1,67 @@
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {browserPath, renderVideo, verifyVideo} from './media.mjs';
+import {narrateScene} from './providers.mjs';
+import {buildTimeline, validateStoryboard} from './timeline.mjs';
+
+let finished = false;
+process.on('disconnect', () => { if (!finished) process.exit(1); });
+
+process.once('message', async ({storyboard, directory}) => {
+  const report = (message) => process.send(message);
+  let stage = 'narrating';
+  const progress = (value = null) => report({stage, progressPercent: value});
+  try {
+    validateStoryboard(storyboard);
+    const audio = join(directory, 'audio');
+    const inputs = join(directory, 'inputs');
+    await mkdir(audio, {recursive: true});
+    await mkdir(inputs, {recursive: true});
+    progress();
+    const tracks = [];
+    for (const scene of storyboard.scenes) {
+      tracks.push(await narrateScene(scene, scene.id, audio, inputs, null));
+    }
+
+    stage = 'timing';
+    progress();
+    const timeline = buildTimeline(storyboard, tracks);
+    await writeFile(join(directory, 'timeline.json'), JSON.stringify(timeline));
+
+    stage = 'rendering';
+    progress(0);
+    const staged = join(directory, 'rendering.mp4');
+    let lastPercent = 0;
+    await renderVideo(timeline, staged, audio, {
+      browserExecutable: browserPath(),
+      onProgress: ({progress: fraction}) => {
+        const percent = Math.min(99, Math.floor(fraction * 100));
+        if (percent > lastPercent) {
+          lastPercent = percent;
+          progress(percent);
+        }
+      },
+    });
+
+    stage = 'verifying';
+    progress();
+    const media = await verifyVideo(staged, timeline, directory);
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(staged)) hash.update(chunk);
+    const {size} = await stat(staged);
+    await rename(staged, join(directory, 'video.mp4'));
+    report({ready: {
+      durationMs: Math.round(media.durationSeconds * 1000), width: media.width, height: media.height,
+      fps: media.fps, bytes: size, sha256: hash.digest('hex'),
+    }});
+  } catch (error) {
+    process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
+    report({failed: true});
+    process.exitCode = 1;
+  } finally {
+    finished = true;
+    if (process.connected) process.disconnect();
+  }
+});

@@ -1,0 +1,142 @@
+import { createHash } from "node:crypto";
+import { open, realpath, type FileHandle } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { openProjects } from "./projects.js";
+import { projectIdPattern } from "./project-types.js";
+
+type ByteRange = { start: number; end: number };
+
+export function byteRange(header: string | undefined, size: number): ByteRange | "unsatisfiable" | undefined {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header?.trim() ?? "");
+  if (!match || (!match[1] && !match[2])) return;
+  const length = BigInt(size);
+  if (!match[1]) {
+    const suffix = BigInt(match[2]);
+    if (!suffix) return "unsatisfiable";
+    return { start: suffix < length ? Number(length - suffix) : 0, end: size - 1 };
+  }
+
+  const start = BigInt(match[1]);
+  const end = match[2] ? BigInt(match[2]) : length - 1n;
+  if (start >= length || end < start) return "unsatisfiable";
+  return { start: Number(start), end: end >= length ? size - 1 : Number(end) };
+}
+
+export function videoApi(store: ReturnType<typeof openProjects>) {
+  const renders = store.renders;
+  const verifiedFiles = new Map<string, string>();
+  async function openVerifiedVideo(id: string, fileKey: string, bytes: number, sha256: string) {
+    const parts = fileKey.split("/");
+    if (parts.length !== 3 || !projectIdPattern.test(parts[0]) ||
+        !projectIdPattern.test(parts[1]) || parts[2] !== "video.mp4") {
+      throw new Error("Invalid media file key.");
+    }
+
+    const root = await realpath(renders.mediaRoot);
+    const path = await realpath(resolve(root, ...parts));
+    const withinRoot = relative(root, path);
+    if (!withinRoot || withinRoot === ".." || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) {
+      throw new Error("Media file is outside the configured directory.");
+    }
+
+    const file = await open(path, "r");
+    try {
+      const identity = async () => {
+        const stats = await file.stat({ bigint: true });
+        if (!stats.isFile() || stats.size !== BigInt(bytes)) throw new Error("Media file size changed.");
+        return `${path}:${stats.dev}:${stats.ino}:${stats.mtimeNs}:${stats.ctimeNs}:${sha256}`;
+      };
+      const fingerprint = await identity();
+      if (verifiedFiles.get(id) !== fingerprint) {
+        const hash = createHash("sha256");
+        for await (const chunk of file.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
+        if (hash.digest("hex") !== sha256 || fingerprint !== await identity()) throw new Error("Media file verification failed.");
+        if (verifiedFiles.size >= 32) verifiedFiles.clear();
+        verifiedFiles.set(id, fingerprint);
+      }
+      return file;
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+
+  return async function handleVideos(request: IncomingMessage, response: ServerResponse, url: URL) {
+    const head = request.method === "HEAD";
+    const send = (status: number, body: object) => {
+      response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      response.end(head ? undefined : JSON.stringify(body));
+    };
+    const reject = (status: number, code: string, message: string) => send(status, { error: {
+      code, message, retryable: false, requestId: response.getHeader("X-Request-Id"),
+    } });
+    const list = /^\/api\/v1\/projects\/([^/]+)\/videos$/.exec(url.pathname);
+    const detail = /^\/api\/v1\/videos\/([^/]+)(?:\/(stream|download))?$/.exec(url.pathname);
+    if (!list && !detail) return reject(404, "NOT_FOUND", "This video route does not exist.");
+    if (request.method !== "GET" && !head) {
+      request.resume();
+      response.setHeader("Allow", "GET, HEAD");
+      return reject(405, "METHOD_NOT_ALLOWED", "Use GET or HEAD for this route.");
+    }
+
+    let file: FileHandle | undefined;
+    try {
+      if (list) {
+        const [, projectId] = list;
+        if (!projectIdPattern.test(projectId) || !store.get(projectId)) {
+          return reject(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+        }
+        const rawLimit = url.searchParams.get("limit") ?? "20";
+        const limit = Number(rawLimit);
+        const cursor = url.searchParams.get("cursor");
+        if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
+          return reject(400, "INVALID_LIMIT", "Choose a video list limit from 1 to 50.");
+        }
+        const page = renders.listVideos(projectId, limit, cursor);
+        if (!page) return reject(400, "INVALID_CURSOR", "Use the cursor provided by the video list.");
+        return send(200, page);
+      }
+
+      const [, id, action] = detail!;
+      const entry = projectIdPattern.test(id) ? renders.getVideo(id) : undefined;
+      if (!entry) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+      if (!action) return send(200, entry.video);
+
+      try {
+        file = await openVerifiedVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
+      } catch {
+        return reject(409, "ARTIFACT_UNAVAILABLE", "The verified MP4 is missing or no longer matches the saved video.");
+      }
+      if (response.destroyed) return;
+
+      const size = entry.video.bytes;
+      const etag = `"${entry.sha256}"`;
+      const range = !head && (!request.headers["if-range"] || request.headers["if-range"] === etag)
+        ? byteRange(request.headers.range, size) : undefined;
+      response.setHeader("Accept-Ranges", "bytes");
+      response.setHeader("ETag", etag);
+      if (range === "unsatisfiable") {
+        response.setHeader("Content-Range", `bytes */${size}`);
+        return reject(416, "RANGE_NOT_SATISFIABLE", "The requested position is outside this video.");
+      }
+      const start = range?.start ?? 0;
+      const end = range?.end ?? size - 1;
+      if (range) response.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
+      const disposition = action === "download" ? "attachment" : "inline";
+      response.writeHead(range ? 206 : 200, {
+        "Content-Type": "video/mp4",
+        "Content-Length": end - start + 1,
+        "Content-Disposition": `${disposition}; filename="teachscene-${id}.mp4"`,
+      });
+      if (head) response.end();
+      else await pipeline(file.createReadStream({ start, end, autoClose: false }), response);
+    } catch {
+      if (response.headersSent || response.destroyed) response.destroy();
+      else reject(500, "VIDEO_REQUEST_FAILED", "The studio could not open the video.");
+    } finally {
+      await file?.close().catch(() => undefined);
+    }
+  };
+}
