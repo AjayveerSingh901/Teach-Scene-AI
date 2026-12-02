@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
+import { accountApi, redirect } from "./account-routes.js";
 import { projectApi } from "./project-routes.js";
 import { byteRange, videoApi } from "./video-routes.js";
 import { projectIdPattern } from "./project-types.js";
@@ -14,6 +15,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 const files = new Map([
   ["/", ["home.html", "text/html; charset=utf-8"]],
+  ["/assets/auth.css", ["assets/auth.css", "text/css; charset=utf-8"]],
+  ["/assets/auth.js", ["assets/auth.js", "text/javascript; charset=utf-8"]],
   ["/studio", ["index.html", "text/html; charset=utf-8"]],
   ["/assets/home.css", ["assets/home.css", "text/css; charset=utf-8"]],
   ["/assets/home.js", ["assets/home.js", "text/javascript; charset=utf-8"]],
@@ -23,6 +26,7 @@ const files = new Map([
   ["/assets/space-mono.woff2", ["assets/space-mono.woff2", "font/woff2"]],
   ["/assets/space-mono-bold.woff2", ["assets/space-mono-bold.woff2", "font/woff2"]],
   ["/assets/teachscene-icon.svg", ["assets/teachscene-icon.svg", "image/svg+xml"]],
+  ["/assets/teachscene-touch-icon.png", ["assets/teachscene-touch-icon.png", "image/png"]],
   ["/favicon.ico", ["assets/teachscene-icon.svg", "image/svg+xml"]],
   ["/assets/hanken-grotesk-license.txt", ["assets/hanken-grotesk-license.txt", "text/plain; charset=utf-8"]],
   ["/assets/space-mono-license.txt", ["assets/space-mono-license.txt", "text/plain; charset=utf-8"]],
@@ -38,6 +42,22 @@ function sendJson(response: ServerResponse, status: number, body: object, head: 
   response.end(head ? undefined : JSON.stringify(body));
 }
 
+const publicHome = files.get("/")!;
+const signedInHome = {
+  ...publicHome,
+  body: Buffer.from(publicHome.body.toString("utf8")
+    .replace(/<!--signed-out-only-->[\s\S]*?<!--\/signed-out-only-->/g, "")
+    .replaceAll('href="/sign-in">Sign in', 'href="/studio">My Videos')
+    .replace(/href="\/sign-up">\s*Create an explainer\s*<\/a>/, 'href="/studio">My Videos</a>')),
+};
+const signIn = readFileSync(new URL("sign-in.html", import.meta.url), "utf8");
+const signUp = readFileSync(new URL("sign-up.html", import.meta.url), "utf8");
+const unavailableProject = {
+  type: "text/html; charset=utf-8",
+  body: readFileSync(new URL("project-unavailable.html", import.meta.url)),
+};
+let handleAccounts: ReturnType<typeof accountApi> | undefined;
+let workspace: ReturnType<typeof openProjects> | undefined;
 let handleProjects: ReturnType<typeof projectApi> | undefined;
 let handleVideos: ReturnType<typeof videoApi> | undefined;
 
@@ -61,20 +81,45 @@ const server = createServer((request, response) => {
   if (!target.startsWith("/")) return reject(400, "INVALID_PATH", "Use a local route.");
   const url = new URL(`http://${host}${target}`);
   const path = url.pathname;
-  if (path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path)) {
-    if (!handleVideos) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
-    void handleVideos(request, response, url);
-    return;
-  }
-  if (path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
-      path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/")) {
-    if (!handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
-    void handleProjects(request, response, url, host);
+  if (path === "/sign-in" || path === "/sign-up" || path === "/sign-out") {
+    if (!handleAccounts) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
+    void handleAccounts(request, response, url, host).catch(() => {
+      if (response.destroyed) return;
+      if (response.headersSent) response.destroy();
+      else reject(500, "ACCOUNT_REQUEST_FAILED", "The account request could not be completed.");
+    });
     return;
   }
 
-  const projectPage = path.startsWith("/projects/") && projectIdPattern.test(path.slice("/projects/".length));
-  const asset = files.get(projectPage ? "/studio" : path);
+  const projectId = path.startsWith("/projects/") ? path.slice("/projects/".length) : "";
+  const projectPage = projectIdPattern.test(projectId);
+  const videoRequest = path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path);
+  const projectRequest = path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
+    path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
+  let projectUnavailable = false;
+  if (projectPage || path === "/studio" || videoRequest || projectRequest) {
+    if (!workspace || !handleVideos || !handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
+    const accountId = workspace.accounts.userId(request.headers.cookie);
+    if (!accountId) {
+      request.resume();
+      if (videoRequest || projectRequest) return reject(401, "SIGN_IN_REQUIRED", "Sign in to access the studio.");
+      return redirect(response, projectPage ? `/sign-in?next=${encodeURIComponent(path)}` : "/sign-in");
+    }
+    if (videoRequest) {
+      void handleVideos(request, response, url, accountId);
+      return;
+    }
+    if (projectRequest) {
+      void handleProjects(request, response, url, host, accountId);
+      return;
+    }
+    projectUnavailable = projectPage && !workspace.owns(projectId, accountId);
+  }
+  let asset = projectUnavailable ? unavailableProject : files.get(projectPage ? "/studio" : path);
+  if (path === "/") {
+    response.setHeader("Vary", "Cookie");
+    if (workspace?.accounts.userId(request.headers.cookie)) asset = signedInHome;
+  }
   const health = path === "/api/v1/health";
 
   if (!asset && !health) return reject(404, "NOT_FOUND", "This route does not exist.");
@@ -100,7 +145,7 @@ const server = createServer((request, response) => {
     }
   }
   if (asset) {
-    response.writeHead(200, { "Content-Type": asset.type, "Content-Length": asset.body.length });
+    response.writeHead(projectUnavailable ? 404 : 200, { "Content-Type": asset.type, "Content-Length": asset.body.length });
     response.end(head ? undefined : asset.body);
   }
 });
@@ -122,6 +167,8 @@ server.listen(port, "127.0.0.1", () => {
     const projects = openProjects();
     const stopStoryboardWorker = projects.storyboards.start();
     const stopRenderWorker = projects.renders.start();
+    workspace = projects;
+    handleAccounts = accountApi(projects.accounts, signIn, signUp, projects.owns);
     handleProjects = projectApi(projects);
     handleVideos = videoApi(projects);
     server.once("close", () => {

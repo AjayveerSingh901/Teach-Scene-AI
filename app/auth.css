@@ -1,0 +1,34 @@
+@import "./homepage-fonts.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+body { font-family: "Hanken Grotesk", sans-serif; }
+.password-toggle {
+  position: absolute;
+  inset: 0 .35rem 0 auto;
+  padding-inline: .65rem;
+  border-radius: .5rem;
+  color: #d4bbff;
+  font-weight: 600;
+}
+.password-toggle:hover { color: white; }
+.account-error {
+  padding: .75rem 1rem;
+  border: 1px solid #ffb4ab;
+  border-radius: .5rem;
+  color: #ffb4ab;
+}
+a:focus-visible,
+button:focus-visible { outline: 2px solid #d4bbff; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+.auth-label { font-size: .9375rem; font-weight: 650; }
+.auth-home-link { min-height: 44px; padding-inline: .5rem; font-size: .9375rem; }
+form input:not([type="hidden"]) { font-size: 1rem; }
+form input[autocomplete$="password"] { padding-inline-end: 4.25rem; }
+.password-toggle { min-width: 44px; }

@@ -156,3 +156,24 @@ for (const link of [watchExampleBtn, galleryExample]) {
 }
 
 updateScene(currentTime);
+
+const menuToggle = document.getElementById('header-menu-toggle');
+const navigation = document.getElementById('header-nav');
+menuToggle.hidden = false;
+menuToggle.addEventListener('click', () => {
+  const open = menuToggle.getAttribute('aria-expanded') === 'true';
+  menuToggle.setAttribute('aria-expanded', String(!open));
+});
+navigation.addEventListener('click', event => {
+  const link = event.target.closest('a');
+  if (!link || !menuToggle.getClientRects().length) return;
+  menuToggle.setAttribute('aria-expanded', 'false');
+  if (link.hash) document.getElementById(link.hash.slice(1))?.focus({ preventScroll: true });
+});
+menuToggle.closest('header').addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !menuToggle.getClientRects().length ||
+      menuToggle.getAttribute('aria-expanded') !== 'true') return;
+  event.preventDefault();
+  menuToggle.setAttribute('aria-expanded', 'false');
+  menuToggle.focus();
+});

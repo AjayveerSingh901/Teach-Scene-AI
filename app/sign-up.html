@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create an account | TeachScene AI</title>
+<link rel="icon" href="/assets/teachscene-icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/assets/teachscene-touch-icon.png">
+<link rel="stylesheet" href="/assets/auth.css">
+<script type="module" src="/assets/auth.js"></script>
+</head>
+<body class="bg-surface font-body-md text-on-surface min-h-screen flex flex-col selection:bg-primary-container selection:text-on-primary-container">
+<header class="fixed top-0 left-0 right-0 z-50 bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.45)]">
+<div class="h-16 w-full px-margin-mobile lg:px-margin flex items-center justify-between"><a class="site-wordmark" href="/">
+<img src="/assets/teachscene-icon.svg" width="36" height="36" alt="">
+<span>TeachScene AI</span>
+</a>
+<div class="flex items-center"><a class="inline-flex items-center gap-space-xs auth-home-link text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface-container-high transition-all" href="/">
+<span>Back to homepage</span></a>
+</div>
+</div>
+</header>
+<main class="w-full flex-1 pt-16 bg-surface flex flex-col">
+<div class="flex flex-col w-full">
+<div class="w-full max-w-6xl mx-auto px-6 py-10 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+
+<div class="lg:col-span-5 flex flex-col justify-center">
+<div class="mb-8">
+
+<h1 class="brand-heading text-on-surface">Create your account</h1>
+<p class="font-body-lg text-body-lg text-on-surface-variant mt-2">Start with an idea for your first explainer.</p>
+</div>
+<form class="flex flex-col gap-5" id="signup-form" method="post" action="/sign-up">
+<!--auth-error-->
+<input type="hidden" name="next" value="<!--auth-next-->">
+
+<div>
+<label class="auth-label block text-on-surface-variant mb-2" for="email">
+            Email address
+          </label>
+<input required maxlength="254" autocomplete="username" class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded-lg px-4 py-3 placeholder:text-outline transition outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface" id="email" name="email" placeholder="example@domain.com"  value="<!--auth-email-->" type="email"/>
+</div>
+
+<div>
+<label class="auth-label block text-on-surface-variant mb-2" for="password">
+            Password
+          </label>
+<div class="relative">
+<input autocomplete="new-password" class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded-lg pl-4 pr-11 py-3 placeholder:text-outline transition outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface" id="password" name="password" placeholder="••••••••••••"  required aria-describedby="password-help" type="password"/>
+<button aria-pressed="false" class="password-toggle" id="toggle-password" type="button" data-password-toggle="password" aria-controls="password" aria-label="Show password">
+Show
+</button>
+</div>
+<p id="password-help" class="mt-2 text-on-surface-variant">Use at least 15 characters.</p>
+</div>
+
+<div>
+<label class="auth-label block text-on-surface-variant mb-2" for="confirm-password">
+            Confirm password
+          </label>
+<div class="relative">
+<input autocomplete="new-password" class="w-full bg-surface-container-lowest text-on-surface font-body-md text-body-md rounded-lg pl-4 pr-11 py-3 placeholder:text-outline transition outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface" id="confirm-password" name="confirmPassword" placeholder="••••••••••••"  required type="password"/>
+<button aria-pressed="false" class="password-toggle" id="toggle-confirm" type="button" data-password-toggle="confirm-password" aria-controls="confirm-password" aria-label="Show password confirmation">
+Show
+</button>
+</div>
+
+
+</div>
+
+<button class="w-full mt-2 bg-primary-container text-white hover:brightness-110 active:brightness-90 font-headline-sm text-headline-sm py-3.5 px-6 rounded-lg transition duration-150 shadow-md focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface cursor-pointer text-center" type="submit">
+          Create an account
+        </button>
+<div class="flex flex-col items-center text-center gap-3 pt-2">
+
+<p class="font-body-md text-body-md text-on-surface-variant">
+            Already have an account?
+            <a class="text-primary hover:underline font-semibold ml-1" href="/sign-in<!--auth-next-query-->">Sign in</a>
+</p>
+</div>
+</form>
+</div>
+
+<div class="lg:col-span-7 w-full">
+<div class="bg-surface-container-low rounded-xl p-6 lg:p-8 shadow-xl relative overflow-hidden">
+
+<div class="flex items-center justify-between pb-6 mb-6">
+<div class="flex items-center gap-2.5">
+<span class="w-2.5 h-2.5 rounded-full bg-primary animate-pulse">
+</span>
+<span class="font-headline-sm text-headline-sm text-on-surface">Storyboard preview</span>
+</div>
+<span class="font-label-mono-sm text-label-mono-sm bg-surface-container-highest text-primary px-3 py-1 rounded-full uppercase tracking-wider">
+            3 Keyframes · Simple Circuit
+          </span>
+</div>
+
+<div class="flex flex-col gap-4">
+
+<div class="bg-surface-container rounded-lg p-4 transition-all duration-300 hover:bg-surface-container-high">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+<div class="flex-1">
+<div class="flex items-center gap-2 mb-1">
+<span class="font-label-mono-md text-label-mono-md text-primary font-bold">01</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">The switch is open</h2>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                  Air gap prevents charge flow; the circuit loop remains open and dark.
+                </p>
+</div>
+
+<div class="w-full md:w-56 h-28 bg-surface-container-lowest rounded-lg p-2 flex items-center justify-center shrink-0">
+<svg class="w-full h-full" fill="none" viewbox="0 0 200 90" xmlns="http://www.w3.org/2000/svg">
+
+<path d="M 35 45 L 35 20 L 80 20" stroke="#4a4453" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 125 20 L 165 20 L 165 45" stroke="#4a4453" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 35 45 L 35 70 L 165 70 L 165 45" stroke="#4a4453" stroke-linecap="round" stroke-width="2"></path>
+<line stroke="#e7e0eb" stroke-width="2.5" x1="25" x2="45" y1="40" y2="40"></line>
+<line stroke="#968d9f" stroke-width="3" x1="30" x2="40" y1="50" y2="50"></line>
+<text fill="#968d9f" font-family="Space Mono" font-size="8" x="14" y="38">+</text>
+<text fill="#968d9f" font-family="Space Mono" font-size="8" x="14" y="55">-</text>
+
+<circle cx="82" cy="20" fill="#6d36c4" r="3"></circle>
+<line stroke="#d4bbff" stroke-linecap="round" stroke-width="2.5" x1="82" x2="114" y1="20" y2="7"></line>
+<circle cx="122" cy="20" fill="#6d36c4" r="3"></circle>
+
+<circle cx="165" cy="45" fill="#211e26" r="10" stroke="#4a4453" stroke-width="1.5"></circle>
+<path d="M 162 48 L 164 42 L 166 42 L 168 48" stroke="#968d9f" stroke-linecap="round" stroke-width="1"></path>
+<rect fill="#4a4453" height="3" rx="1" width="8" x="161" y="54"></rect>
+</svg>
+</div>
+</div>
+</div>
+
+<div class="bg-surface-container rounded-lg p-4 transition-all duration-300 hover:bg-surface-container-high">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+<div class="flex-1">
+<div class="flex items-center gap-2 mb-1">
+<span class="font-label-mono-md text-label-mono-md text-primary font-bold">02</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">The switch closes</h2>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                  Conductive contact closes the loop; electrical potential initiates carrier drift.
+                </p>
+</div>
+
+<div class="w-full md:w-56 h-28 bg-surface-container-lowest rounded-lg p-2 flex items-center justify-center shrink-0">
+<svg class="w-full h-full" fill="none" viewbox="0 0 200 90" xmlns="http://www.w3.org/2000/svg">
+
+<path d="M 35 45 L 35 20 L 80 20" stroke="#6d36c4" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 125 20 L 165 20 L 165 45" stroke="#6d36c4" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 35 45 L 35 70 L 165 70 L 165 45" stroke="#6d36c4" stroke-linecap="round" stroke-width="2"></path>
+
+<path d="M 55 17 L 62 20 L 55 23" fill="#d4bbff"></path>
+<path d="M 140 17 L 147 20 L 140 23" fill="#d4bbff"></path>
+<path d="M 105 73 L 98 70 L 105 67" fill="#d4bbff"></path>
+
+<line stroke="#d4bbff" stroke-width="2.5" x1="25" x2="45" y1="40" y2="40"></line>
+<line stroke="#968d9f" stroke-width="3" x1="30" x2="40" y1="50" y2="50"></line>
+<text fill="#d4bbff" font-family="Space Mono" font-size="8" x="14" y="38">+</text>
+<text fill="#968d9f" font-family="Space Mono" font-size="8" x="14" y="55">-</text>
+
+<circle cx="82" cy="20" fill="#d4bbff" r="3"></circle>
+<line stroke="#d4bbff" stroke-linecap="round" stroke-width="2.5" x1="82" x2="122" y1="20" y2="20"></line>
+<circle cx="122" cy="20" fill="#d4bbff" r="3"></circle>
+
+<circle cx="165" cy="45" fill="#2b2931" r="10" stroke="#6d36c4" stroke-width="1.5"></circle>
+<path d="M 162 48 L 164 42 L 166 42 L 168 48" stroke="#eedcff" stroke-linecap="round" stroke-width="1.2"></path>
+<circle cx="165" cy="44" fill="#d4bbff" opacity="0.4" r="3"></circle>
+<rect fill="#4a4453" height="3" rx="1" width="8" x="161" y="54"></rect>
+</svg>
+</div>
+</div>
+</div>
+
+<div class="bg-surface-container rounded-lg p-4 transition-all duration-300 hover:bg-surface-container-high relative overflow-hidden">
+<div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+<div class="flex-1">
+<div class="flex items-center gap-2 mb-1">
+<span class="font-label-mono-md text-label-mono-md text-primary font-bold">03</span>
+<h2 class="font-headline-sm text-headline-sm text-on-surface">The bulb lights up</h2>
+</div>
+<p class="font-body-sm text-body-sm text-on-surface-variant">
+                  Filament thermal resistance generates vivid visible illumination.
+                </p>
+</div>
+
+<div class="w-full md:w-56 h-28 bg-surface-container-lowest rounded-lg p-2 flex items-center justify-center shrink-0 relative">
+<svg class="w-full h-full" fill="none" viewbox="0 0 200 90" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<radialgradient cx="50%" cy="50%" id="glow-bulb" r="50%">
+<stop offset="0%" stop-color="#FFD166" stop-opacity="0.9"></stop>
+<stop offset="50%" stop-color="#FF9E00" stop-opacity="0.35"></stop>
+<stop offset="100%" stop-color="#FF9E00" stop-opacity="0"></stop>
+</radialgradient>
+<filter height="140%" id="blur-glow" width="140%" x="-20%" y="-20%">
+<fegaussianblur stddeviation="3"></fegaussianblur>
+</filter>
+</defs>
+
+<path d="M 35 45 L 35 20 L 80 20" stroke="#d4bbff" stroke-linecap="round" stroke-width="2.5"></path>
+<path d="M 125 20 L 165 20 L 165 45" stroke="#d4bbff" stroke-linecap="round" stroke-width="2.5"></path>
+<path d="M 35 45 L 35 70 L 165 70 L 165 45" stroke="#d4bbff" stroke-linecap="round" stroke-width="2.5"></path>
+
+<circle cx="58" cy="20" fill="#ebdcff" r="1.5"></circle>
+<circle cx="145" cy="20" fill="#ebdcff" r="1.5"></circle>
+<circle cx="100" cy="70" fill="#ebdcff" r="1.5"></circle>
+
+<line stroke="#ffffff" stroke-width="2.5" x1="25" x2="45" y1="40" y2="40"></line>
+<line stroke="#d4bbff" stroke-width="3" x1="30" x2="40" y1="50" y2="50"></line>
+<text fill="#ffffff" font-family="Space Mono" font-size="8" x="14" y="38">+</text>
+<text fill="#d4bbff" font-family="Space Mono" font-size="8" x="14" y="55">-</text>
+
+<circle cx="82" cy="20" fill="#ebdcff" r="3"></circle>
+<line stroke="#ffffff" stroke-linecap="round" stroke-width="2.5" x1="82" x2="122" y1="20" y2="20"></line>
+<circle cx="122" cy="20" fill="#ebdcff" r="3"></circle>
+
+<circle cx="165" cy="45" fill="url(#glow-bulb)" filter="url(#blur-glow)" r="24"></circle>
+
+<line stroke="#FFD166" stroke-linecap="round" stroke-width="1.5" x1="165" x2="165" y1="24" y2="18"></line>
+<line stroke="#FFD166" stroke-linecap="round" stroke-width="1.5" x1="180" x2="185" y1="30" y2="25"></line>
+<line stroke="#FFD166" stroke-linecap="round" stroke-width="1.5" x1="186" x2="192" y1="45" y2="45"></line>
+<line stroke="#FFD166" stroke-linecap="round" stroke-width="1.5" x1="180" x2="185" y1="60" y2="65"></line>
+<line stroke="#FFD166" stroke-linecap="round" stroke-width="1.5" x1="150" x2="145" y1="30" y2="25"></line>
+
+<circle cx="165" cy="45" fill="#FFC043" fill-opacity="0.25" r="10" stroke="#FFE194" stroke-width="2"></circle>
+<path d="M 162 48 L 164 42 L 166 42 L 168 48" stroke="#FFFFFF" stroke-linecap="round" stroke-width="1.5"></path>
+<rect fill="#968d9f" height="3" rx="1" width="8" x="161" y="54"></rect>
+</svg>
+</div>
+</div>
+</div>
+</div>
+
+<div class="mt-6 pt-4 flex items-center gap-2 text-on-surface-variant font-body-sm text-body-sm">
+
+<span>Explainer videos are synthesized frame-by-frame from your pedagogical scripts.</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+</main></body></html>

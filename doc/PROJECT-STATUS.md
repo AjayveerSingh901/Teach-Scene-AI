@@ -23,8 +23,9 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 11 | Sharing board and post drafts | Planned | Select an exact video, download it, and review and edit an optional AI-generated post caption when a compatible destination is available. |
 | 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
 | 13 | Public homepage | Verified | Build the approved homepage and its demo. The local creation CTA opens the studio. |
+| 14 | Local accounts and private workspaces | Verified | Sign up, sign in and out, and verify that one account cannot read or change another account’s projects or media. |
 
-Live sign-in and account creation are future public-account work. The approved account screens provide a design reference.
+The approved account screens now support the local studio. Hosted authentication and persistence are future product work.
 
 ## Build and hosting decisions
 
@@ -115,4 +116,38 @@ Live sign-in and account creation are future public-account work. The approved a
 - The first GitHub snapshot records the working local studio through verified MP4 preview and export, plus the reviewed Stitch homepage and its interactive and finished examples. It includes the source, linked design documents, and the circuit demo used on the homepage.
 - Local credentials, installed dependencies, build output, and generated workspace artifacts are excluded from the repository. Public accounts, hosted persistence and deployment are still pending.
 
-Next product feature: Sign-up and sign-in. Render recovery and the remaining studio features stay in the backlog.
+### Local accounts and private workspaces
+
+- **Create an explainer** opens the approved Stitch sign-up screen. **Sign in** opens the returning-user screen. Both keep the circuit storyboard illustrations. Sign-up requires email, password and password confirmation. A successful account action opens **My videos**, or returns to a requested project if the account owns it.
+- SQLite migration 5 stores accounts, sessions and project ownership. Passwords use salted scrypt. Local session cookies are HTTP-only and same-site. Sign-in rotates the session and sign-out revokes it. Project creation, drafts, storyboards, jobs, videos and private MP4 endpoints enforce ownership. Existing local projects stay in SQLite and can be assigned to the chosen local account with the [recovery command](../README.md#recover-projects-created-before-accounts).
+- Verification: Type checking, the production build and all three timeline tests passed. Headless Chrome checked both Stitch screens at 320, 390, 1024 and 1440 pixels, password visibility, confirmation validation, sign-up, sign-out and sign-in. An isolated HTTP and SQLite run verified the migration, session rotation and revocation, persistence after restarting the server, invalid credentials, rate limiting, origin checks, and isolation for project edits, storyboard and job lookups, and private MP4 preview and download.
+- Local scope: account creation uses email and password on the local Node server. Hosted accounts, MongoDB Atlas, email verification and password recovery remain pending.
+
+### Account migration review fixes
+
+- The local recovery command assigns pre-account projects to a chosen account in the same SQLite workspace. It preserves project IDs, drafts, storyboard and render history, and verified MP4 references. Projects with an existing owner stay assigned to that owner.
+- Sign-up, sign-in, and visits to either account page while signed in return to a requested project only if the account owns it. Missing, unassigned, or other accounts’ projects lead to **My Videos**.
+- Verification: Type checking, the production build, and all three existing tests passed. An isolated upgrade of a version 4 database verified recovery through the built command, invalid-account and repeat-run handling, account isolation, and ranged playback of a recovered video. HTTP checks covered redirects after sign-up, sign-in, and already-authenticated requests.
+
+### Manual account testing
+
+- Browser testing against an isolated local workspace covered the homepage sign-up link, password visibility, mismatched confirmation, account creation, project creation and save, sign-out, incorrect sign-in credentials, and return to an owned project after sign-in. A second account landed on an empty My Videos page when created from the owner's project link. Both account forms fit a 390-pixel browser viewport.
+- Direct navigation to an inaccessible project originally showed a raw JSON 404. The browser now shows a **Project unavailable** page with a **Back to My Videos** link. Missing and inaccessible project URLs show the same page. The API retains its JSON 404 response.
+- The recovery command rejected an unknown account, assigned one unowned project while preserving its draft revisions and the other project's owner, and recovered zero projects on a repeat run. The recovery fixture used the current schema. Type checking, the production build, and all three existing tests passed.
+
+- Follow-up verification: Headless Chrome at 390 px displayed the styled 404 for another account’s project and followed the link back to My Videos. HTTP checks confirmed normal owner access, the signed-out redirect, matching HTML for missing and inaccessible projects, proper HEAD behavior, and the JSON API response. Type checking, the build, and all three existing tests passed.
+
+### Mobile homepage and shared branding
+
+- The phone layout uses a collapsible navigation menu, stacked hero actions on narrow screens, larger touch controls for the eclipse player, and a readable diagram legend. The menu closes after choosing a section and restores focus to its button when dismissed with Escape.
+- The violet play-frame icon appears in the homepage, account pages, and studio. It also serves as the browser tab icon and has a matching home-screen PNG. The homepage, sign-up and sign-in share Hanken Grotesk headings and wordmarks. Account labels and inputs use Hanken Grotesk, with Space Mono reserved for storyboard metadata.
+- Verification: Headless Chrome touch emulation checked the homepage at 320, 390, 430 and 700 pixels, including landscape, and both account forms at 320, 390 and 430 pixels. It exercised the mobile menu, section focus, Escape, touch playback and scrubbing, and navigation to sign-up. Desktop navigation, loaded icons and fonts, type checking, the build, and all three existing tests passed.
+
+- Homepage session follow-up: Signed-in visitors see **My Videos** in the hero, header, and footer. The extra creation button and closing sign-up section are shown to signed-out visitors, who go to sign-up from all three creation links. Headless Chrome at 390 px verified the signed-in hero and opened the studio. HTTP checks verified all guest prompts before sign-in and after sign-out, and verified that an invalid session receives the guest homepage. Type checking, the build, and all three existing tests passed.
+
+### Local account and mobile homepage checkpoint
+
+- This snapshot includes the Stitch account screens, SQLite account and project isolation, legacy project recovery, the browser-friendly project 404, and the mobile homepage with shared branding and account-aware links.
+- Keep SQLite for local development. The hosted product will use MongoDB Atlas once the persistence layer is implemented and verified. Media storage, public deployment, and the remaining studio features are separate milestones.
+
+Render recovery and the remaining studio features stay in the backlog.

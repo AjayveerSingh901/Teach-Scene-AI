@@ -10,6 +10,7 @@
     "dev": "npm run build && npm start",
     "build": "node scripts/build.mjs",
     "start": "node --env-file-if-exists=.env dist/server.mjs",
+    "recover-local-projects": "node --env-file-if-exists=.env dist/recover-local-projects.mjs",
     "typecheck": "tsc --project tsconfig.json",
     "prototype": "node --env-file-if-exists=.env prototype/run.mjs",
     "test": "node --test prototype/*.test.mjs"

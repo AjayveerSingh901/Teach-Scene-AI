@@ -7,6 +7,7 @@ import type { Project, ProjectDraft, ProjectInput, ProjectPage, ProjectSummary }
 
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
+import { accountMigration, accountStore } from "./accounts.js";
 import { renderMigration, renderStore } from "./render-store.js";
 
 export type Cursor = { updatedAtMs: number; id: string };
@@ -72,9 +73,14 @@ export function openProjects() {
     if (row?.user_version === 0 || row?.user_version === 1) db.exec(storyboardMigration);
     if (row?.user_version === 0 || row?.user_version === 1 || row?.user_version === 2) db.exec(storyboardRevisionMigration);
     if (row?.user_version === 0 || row?.user_version === 1 || row?.user_version === 2 || row?.user_version === 3) db.exec(renderMigration);
-    else if (row?.user_version !== 4) throw new Error("Unsupported TeachScene AI database version.");
+    if (row && [0, 1, 2, 3, 4].includes(Number(row.user_version))) db.exec(accountMigration);
+    else if (row?.user_version !== 5) throw new Error("Unsupported TeachScene AI database version.");
   });
 
+  const accounts = accountStore(db, operation => transaction(db, operation));
+  const ownership = db.prepare("SELECT 1 FROM projects WHERE id = ? AND owner_id = ?");
+  const localAccount = db.prepare("SELECT id FROM accounts WHERE email = ?");
+  const claimUnowned = db.prepare("UPDATE projects SET owner_id = ? WHERE owner_id IS NULL");
   const storyboards = storyboardStore(db, operation => transaction(db, operation));
   const renders = renderStore(db, operation => transaction(db, operation), path, storyboards.getVersion, storyboards.current);
   const selectDraft = `
@@ -82,19 +88,19 @@ export function openProjects() {
     FROM projects p JOIN project_drafts d ON d.project_id = p.id AND d.revision = p.current_draft_revision
   `;
   const selectProject = db.prepare(selectDraft + " WHERE p.id = ?");
-  const listFirst = db.prepare(selectDraft + " ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
+  const listFirst = db.prepare(selectDraft + " WHERE p.owner_id = ? ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
   const listAfter = db.prepare(selectDraft +
-    " WHERE (p.updated_at_ms, p.id) < (?, ?) ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
+    " WHERE p.owner_id = ? AND (p.updated_at_ms, p.id) < (?, ?) ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
   const record = db.prepare(`SELECT request_hash, http_status, response_json, location
-    FROM idempotency_records WHERE operation = 'create_project' AND scope_id = 'workspace' AND key = ?`);
-  const insertProject = db.prepare("INSERT INTO projects (id, created_at_ms, updated_at_ms) VALUES (?, ?, ?)");
+    FROM idempotency_records WHERE operation = 'create_project' AND scope_id = ? AND key = ?`);
+  const insertProject = db.prepare("INSERT INTO projects (id, created_at_ms, updated_at_ms, owner_id) VALUES (?, ?, ?, ?)");
   const insertDraft = db.prepare(`INSERT INTO project_drafts
     (project_id, revision, title, input_kind, input_text, notes, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const updateProject = db.prepare(`UPDATE projects SET current_draft_revision = ?, updated_at_ms = ?
     WHERE id = ? AND current_draft_revision = ?`);
   const insertRecord = db.prepare(`INSERT INTO idempotency_records
     (operation, scope_id, key, request_hash, http_status, response_json, location, created_at_ms)
-    VALUES ('create_project', 'workspace', ?, ?, 201, ?, ?, ?)`);
+    VALUES ('create_project', ?, ?, ?, 201, ?, ?, ?)`);
 
   function get(id: string): Project | undefined {
     const row = selectProject.get(id);
@@ -116,8 +122,8 @@ export function openProjects() {
     };
   }
 
-  function list(limit: number, cursor?: Cursor): ProjectPage {
-    const rows = cursor ? listAfter.all(cursor.updatedAtMs, cursor.id, limit + 1) : listFirst.all(limit + 1);
+  function list(accountId: string, limit: number, cursor?: Cursor): ProjectPage {
+    const rows = cursor ? listAfter.all(accountId, cursor.updatedAtMs, cursor.id, limit + 1) : listFirst.all(accountId, limit + 1);
     const items = rows.slice(0, limit).map((row): ProjectSummary => ({
       id: String(row.id),
       title: String(row.title),
@@ -132,22 +138,22 @@ export function openProjects() {
     return { items, nextCursor };
   }
 
-  function create(draft: ProjectDraft, key: string) {
+  function create(accountId: string, draft: ProjectDraft, key: string) {
     const requestHash = createHash("sha256").update(JSON.stringify(draft)).digest("hex");
     return transaction(db, () => {
-      const existing = record.get(key);
+      const existing = record.get(accountId, key);
       if (existing) {
         if (existing.request_hash !== requestHash) return null;
         return { status: Number(existing.http_status), json: String(existing.response_json), location: String(existing.location) };
       }
       const id = randomUUID();
       const now = Date.now();
-      insertProject.run(id, now, now);
+      insertProject.run(id, now, now, accountId);
       insertDraft.run(id, 1, draft.title, draft.input.kind, draft.input.text, draft.notes, now);
       const project = get(id);
       if (!project) throw new Error("Project draft could not be read after creation.");
       const result = { status: 201, json: JSON.stringify(project), location: `/api/v1/projects/${id}` };
-      insertRecord.run(key, requestHash, result.json, result.location, now);
+      insertRecord.run(accountId, key, requestHash, result.json, result.location, now);
       return result;
     });
   }
@@ -177,5 +183,15 @@ export function openProjects() {
     });
   }
 
-  return { get, list, create, saveDraft, storyboards, renders, close: () => db.close() };
+  function recoverLocalProjects(email: string) {
+    return transaction(db, () => {
+      const account = localAccount.get(email.trim().toLowerCase());
+      if (!account) return null;
+      return claimUnowned.run(account.id).changes;
+    });
+  }
+
+  return { get, list, create, saveDraft, storyboards, renders, accounts, recoverLocalProjects,
+    owns: (id: string, accountId: string) => Boolean(ownership.get(id, accountId)),
+    close: () => db.close() };
 }

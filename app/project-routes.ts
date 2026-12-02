@@ -103,7 +103,7 @@ function parseCursor(value: string | null): Cursor | undefined {
 }
 
 export function projectApi(store: ReturnType<typeof openProjects>) {
-  return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string) {
+  return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
     const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
@@ -125,7 +125,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         }
         if (draftMatch) {
           const id = draftMatch[1];
-          if (!projectIdPattern.test(id)) {
+          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
             request.resume();
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
@@ -150,7 +150,10 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         }
         if (storyboardPost) {
           const id = storyboardPost[1];
-          if (!projectIdPattern.test(id)) throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
+            request.resume();
+            throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          }
           const body = await readJson(request);
           if (storyboardPost[2] === "render-jobs") {
             if (!isRecord(body) || Object.keys(body).length !== 1 ||
@@ -188,7 +191,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           return write(202, result.json);
         }
         const draft = normalizeDraft(await readJson(request));
-        const result = store.create(draft, key);
+        const result = store.create(accountId, draft, key);
         if (!result) throw new RequestError(409, "IDEMPOTENCY_KEY_REUSED", "This key was used with different project input.");
         response.setHeader("Location", result.location);
         return write(result.status, result.json);
@@ -203,7 +206,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         const [, resource, id] = storyboardResource;
         const result = projectIdPattern.test(id) &&
           (resource === "jobs" ? (store.renders.get(id) ?? store.storyboards.getJob(id)) : store.storyboards.getVersion(id));
-        if (!result) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
+        if (!result || !store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
           "This storyboard resource could not be found.");
         return write(200, JSON.stringify(result));
       }
@@ -213,11 +216,11 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
           throw new RequestError(400, "INVALID_LIMIT", "Choose a project list limit from 1 to 50.");
         }
-        return write(200, JSON.stringify(store.list(limit, parseCursor(url.searchParams.get("cursor")))));
+        return write(200, JSON.stringify(store.list(accountId, limit, parseCursor(url.searchParams.get("cursor")))));
       }
 
       const id = url.pathname.slice(root.length + 1);
-      const project = projectIdPattern.test(id) ? store.get(id) : undefined;
+      const project = projectIdPattern.test(id) && store.owns(id, accountId) ? store.get(id) : undefined;
       if (!project) throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
       write(200, JSON.stringify(project));
     } catch (error) {

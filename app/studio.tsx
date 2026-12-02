@@ -186,10 +186,15 @@ function Studio() {
   return (
     <>
       <header className="header">
-        <a className="wordmark" href="/"><span className="mark" aria-hidden="true" />TeachScene AI</a>
-        <span className="connection" data-state={connection} role="status">
-          <span className="status-dot" aria-hidden="true" />{label[connection]}
-        </span>
+        <a className="wordmark" href="/"><img src="/assets/teachscene-icon.svg" width="36" height="36" alt="" />TeachScene AI</a>
+        <div className="studio-account">
+          <span className="connection" data-state={connection} role="status">
+            <span className="status-dot" aria-hidden="true" />{label[connection]}
+          </span>
+          <form method="post" action="/sign-out">
+            <button className="button" type="submit">Sign out</button>
+          </form>
+        </div>
       </header>
       {id ? <ProjectView id={id} /> : <ProjectList />}
     </>

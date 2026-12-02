@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open the [TeachScene AI homepage](http://127.0.0.1:3000) to try the demos. Select **Create an explainer** to open [My videos](http://127.0.0.1:3000/studio), then choose **New video** to create a draft. Projects are saved in SQLite at `%LOCALAPPDATA%/TeachSceneAI/data/teachscene.sqlite` by default. Set `TEACHSCENE_DB_PATH` before startup to use a different database file. Stop and rerun `npm run dev` after changing source. Use `npm run typecheck` to check the application code and `npm test` to run the prototype tests.
+Open the [TeachScene AI homepage](http://127.0.0.1:3000) to try the demos. Select **Create an explainer** to make a local account or **Sign in** to return to [My videos](http://127.0.0.1:3000/studio). Choose **New video** to create a private draft. Projects are saved in SQLite at `%LOCALAPPDATA%/TeachSceneAI/data/teachscene.sqlite` by default. Set `TEACHSCENE_DB_PATH` before startup to use a different database file. Stop and rerun `npm run dev` after changing source. Use `npm run typecheck` to check the application code and `npm test` to run the prototype tests.
 
 If port 3000 is already in use, stop the previous studio from the terminal that started it with **Ctrl+C**. To keep that process running, use a different port from PowerShell:
 
@@ -21,6 +21,16 @@ npm.cmd run dev
 ```
 
 Open the URL printed by the server. Use `npm.cmd` if PowerShell blocks the `npm.ps1` launcher.
+
+### Recover projects created before accounts
+
+Start the updated app with the SQLite workspace that contains your old projects and create or sign in to the local account you want to own them. From the repository, run the command below with that account’s email.
+
+```powershell
+npm.cmd run recover-local-projects -- --email "your-account@example.com"
+```
+
+If the studio uses a custom `TEACHSCENE_DB_PATH`, use the same setting in the recovery terminal. Refresh **My Videos** after the command. It assigns all unowned projects in that workspace to the specified account and preserves their existing project links, storyboards, and media references. It leaves already assigned projects with their current owners.
 
 ### Generate and revise a storyboard
 

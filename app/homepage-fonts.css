@@ -16,3 +16,19 @@
   font-weight: 700;
   font-display: swap;
 }
+
+.site-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: .625rem;
+  color: #f6f2fb;
+  font: 700 1.125rem/1.2 "Hanken Grotesk", sans-serif;
+  letter-spacing: -.025em;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.site-wordmark img { flex: none; }
+.brand-heading {
+  font: 700 clamp(2.625rem, 5.4vw, 3.75rem)/1.06 "Hanken Grotesk", sans-serif;
+  letter-spacing: -.045em;
+}

@@ -63,7 +63,7 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
     }
   }
 
-  return async function handleVideos(request: IncomingMessage, response: ServerResponse, url: URL) {
+  return async function handleVideos(request: IncomingMessage, response: ServerResponse, url: URL, accountId: string) {
     const head = request.method === "HEAD";
     const send = (status: number, body: object) => {
       response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
@@ -85,7 +85,7 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
     try {
       if (list) {
         const [, projectId] = list;
-        if (!projectIdPattern.test(projectId) || !store.get(projectId)) {
+        if (!projectIdPattern.test(projectId) || !store.owns(projectId, accountId)) {
           return reject(404, "PROJECT_NOT_FOUND", "This project could not be found.");
         }
         const rawLimit = url.searchParams.get("limit") ?? "20";
@@ -101,7 +101,7 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
 
       const [, id, action] = detail!;
       const entry = projectIdPattern.test(id) ? renders.getVideo(id) : undefined;
-      if (!entry) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+      if (!entry || !store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       if (!action) return send(200, entry.video);
 
       try {

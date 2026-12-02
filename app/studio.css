@@ -30,23 +30,6 @@ body { margin: 0; min-width: 240px; }
 
 .wordmark { font-size: 1.125rem; font-weight: 650; }
 
-.mark {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 2px solid #bc8df8;
-  border-radius: 5px;
-}
-
-.mark::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #bc8df8;
-}
-
 .connection,
 .context,
 .description { color: #c0b8cc; }
@@ -176,4 +159,11 @@ h1 {
 @media (max-width: 640px) {
   .video-layout { grid-template-columns: 1fr; }
   .video-screen { width: min(100%, 320px); margin-inline: auto; }
+}
+
+.studio-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
 }
