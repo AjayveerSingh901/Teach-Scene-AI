@@ -36,6 +36,11 @@ export async function verifyVideo(file, timeline, output) {
     throw new Error('Encoded video did not match the expected media profile.');
   }
 
+  if (timeline.kind === 'custom') {
+    return {durationSeconds, width: video.width, height: video.height, fps: FPS,
+      codecs: {video: video.codec_name, audio: audio.codec_name}, cueSamples: []};
+  }
+
   const close = timeline.scenes.find((scene) => scene.mode === 'close');
   const ffmpeg = join(ffmpegBin, 'ffmpeg.exe');
   const cueSamples = [];
@@ -63,7 +68,7 @@ export async function verifyVideo(file, timeline, output) {
 export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress}) {
   serveUrl ??= await bundle({entryPoint, publicDir: assetsDir});
   const inputProps = {timeline};
-  const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCircuit', browserExecutable});
+  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable});
   await renderMedia({
     serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
     outputLocation: file, browserExecutable, concurrency: 4, onProgress,

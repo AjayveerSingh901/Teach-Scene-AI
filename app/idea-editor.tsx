@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Project, ProjectDraft, ProjectInput } from "./project-types.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import { VideoPreview } from "./video-preview.js";
-import { RenderProgress, useRenderApproval } from "./render-progress.js";
-import { circuitExample } from "./storyboard-types.js";
+import { RenderProgress, RenderScreen, useRenderApproval } from "./render-progress.js";
 import { StoryboardReview, useStoryboard } from "./storyboard-review.js";
 
 function changedFields(base: ProjectDraft, draft: ProjectDraft): Partial<ProjectDraft> {
@@ -34,14 +33,21 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const [saving, setSaving] = useState(false);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const inFlight = useRef(false);
-  const storyboard = useStoryboard(projectUrl, initialProject);
   const render = useRenderApproval(projectUrl, initialProject.recentRenderJob);
+  const renderFailed = render.job?.status === "failed";
+  const renderStoryboardId = render.active || renderFailed ? render.job?.input.storyboardVersionId : undefined;
+  const storyboard = useStoryboard(projectUrl, initialProject, render.active ? renderStoryboardId : undefined);
   const completedVideoId = render.job?.result?.videoVersionId;
   const [latestVideoId, setLatestVideoId] = useState(initialProject.latestReadyVideoVersionId);
-  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId));
+  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && !render.active);
   const [previewMuted, setPreviewMuted] = useState(false);
+  const [showRender, setShowRender] = useState(render.active);
+  useEffect(() => {
+    if (render.active) setShowRender(true);
+  }, [render.active]);
   useEffect(() => {
     if (completedVideoId) {
+      setShowRender(false);
       setLatestVideoId(completedVideoId);
       setShowVideo(true);
     }
@@ -50,7 +56,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const dirty = Object.keys(changedFields(saved, draft)).length > 0;
   const validation = validate(draft);
 
-  const save = useCallback(async () => {
+  async function save() {
     if (inFlight.current || !dirty || validation || recovery?.latest) return;
     const snapshot = draft;
     const edits = changedFields(saved, snapshot);
@@ -93,13 +99,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
       inFlight.current = false;
       setSaving(false);
     }
-  }, [dirty, draft, projectUrl, recovery, saved, validation]);
-
-  useEffect(() => {
-    if (!dirty || saving || validation || recovery) return;
-    const timer = window.setTimeout(() => void save(), 650);
-    return () => window.clearTimeout(timer);
-  }, [dirty, recovery, save, saving, validation]);
+  }
 
   useEffect(() => {
     if (!dirty && !saving) return;
@@ -126,7 +126,6 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const status = saving ? "Saving…" : recovery?.latest ? "Save conflict" :
     recovery ? "Save failed" : dirty ? "Unsaved changes" : "Saved";
   const needsResolvedConflict = Boolean(recovery?.latest);
-  const isSample = initialProject.storyboardMode === "sample";
   const ideaText = draft.input.text.trim();
   const canGenerate = !dirty && !saving && !validation && !needsResolvedConflict &&
     Boolean(ideaText || draft.notes.trim()) && !storyboard.active && !storyboard.submitting;
@@ -150,10 +149,32 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
     </details>
   );
 
-  const progress = <RenderProgress job={render.job} notice={render.notice} />;
+  const progress = <>
+    <RenderProgress job={render.job} notice={render.notice} />
+    {renderStoryboardId && (showVideo || !storyboard.reviewing || storyboard.selectedId !== renderStoryboardId) && (
+      <div className="form-actions storyboard-history">
+        <button type="button" className="button" onClick={() => {
+          setShowVideo(false);
+          storyboard.review(renderStoryboardId);
+        }}>View storyboard for this render</button>
+      </div>
+    )}
+  </>;
   const openPreview = latestVideoId && (
     <button className="button" onClick={() => setShowVideo(true)}>Video &amp; Share</button>
   );
+  if (showRender && render.job && (render.active || renderFailed)) {
+    return <RenderScreen title={saved.title} job={render.job} notice={render.notice} hasVideo={Boolean(latestVideoId)}
+      onBack={() => {
+        setShowRender(false);
+        setShowVideo(false);
+        if (renderStoryboardId) storyboard.review(renderStoryboardId);
+      }}
+      onPreview={() => {
+        setShowRender(false);
+        setShowVideo(true);
+      }} />;
+  }
   if (showVideo && latestVideoId) {
     return <VideoPreview projectUrl={projectUrl} latestId={latestVideoId}
       muted={previewMuted} onMuteChange={setPreviewMuted}
@@ -161,14 +182,15 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
         setShowVideo(false);
         if (storyboard.currentId) storyboard.review(storyboard.currentId);
       }}
-      progress={render.active || render.job?.status === "failed" || render.notice ? progress : null} />;
+      progress={render.active || renderFailed || render.notice ? progress : null} />;
   }
 
   if (storyboard.reviewing && storyboard.selectedId) {
     return <>
       {pendingNotice && <p className="notice" role="status">{pendingNotice}</p>}
+      {render.active && <button type="button" className="button" onClick={() => setShowRender(true)}>View render progress</button>}
       <StoryboardReview key={storyboard.selectedId} id={storyboard.selectedId}
-        currentRevision={saved.draftRevision} currentId={storyboard.currentId} sample={isSample}
+        currentRevision={saved.draftRevision} currentId={storyboard.currentId}
         busy={storyboard.active || storyboard.submitting || dirty || saving}
         onBack={storyboard.edit} onReview={storyboard.review} onRevise={storyboard.revise}
         approving={render.active || render.submitting || dirty || saving}
@@ -213,15 +235,6 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
           <textarea rows={3} value={draft.notes}
             onChange={event => setDraft({ ...draft, notes: event.target.value })} />
         </label>
-        {isSample && (
-          <div className="sample-idea">
-            <p className="context">Sample mode uses a circuit storyboard without calling Gemini.</p>
-            <button type="button" className="button" disabled={Boolean(ideaText)}
-              onClick={() => setDraft({ ...draft, input: { kind: "topic", text: circuitExample } })}>
-              Use circuit example
-            </button>
-          </div>
-        )}
         {validation && <p className="notice" role="alert">{validation}</p>}
         {recovery && (
           <div className="save-recovery">
@@ -248,7 +261,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
         {!needsResolvedConflict && (
           <div className="form-actions">
             <button type="submit" className="button" disabled={saving || !dirty || Boolean(validation)}>
-              {recovery ? "Retry save" : "Save now"}
+              {saving ? "Saving…" : recovery ? "Retry save" : "Save idea"}
             </button>
           </div>
         )}
@@ -261,7 +274,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
           {storyboard.currentId && <button type="button" className="button"
             onClick={() => storyboard.review(storyboard.currentId!)}>Review saved storyboard</button>}
         </div>
-        {(dirty || saving) && <p className="context">Wait for the idea to save before creating a storyboard.</p>}
+        {dirty && !saving && <p className="context">Save your changes before creating a storyboard.</p>}
       </form>
       {earlierResults}
       {openPreview}

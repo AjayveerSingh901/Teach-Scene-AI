@@ -19,6 +19,22 @@ export function occurrences(timingWords, phrase) {
 }
 
 export function validateStoryboard(storyboard) {
+  if (storyboard?.kind === 'custom') {
+    if (typeof storyboard.title !== 'string' || !storyboard.title.trim() ||
+        !Array.isArray(storyboard.scenes) || storyboard.scenes.length < 3 || storyboard.scenes.length > 8) {
+      throw new Error('Provide a title and three to eight custom scenes.');
+    }
+    for (const [index, scene] of storyboard.scenes.entries()) {
+      if (scene.id !== 'scene_' + (index + 1) || !['diagram', 'process'].includes(scene.visualType) ||
+          typeof scene.title !== 'string' || !scene.title.trim() || typeof scene.narration !== 'string' || !words(scene.narration).length ||
+          (scene.cue !== undefined && (typeof scene.cue !== 'string' || occurrences(words(scene.narration), scene.cue).length !== 1)) ||
+          (scene.labels !== undefined && (!Array.isArray(scene.labels) || scene.labels.length < 2 || scene.labels.length > 4 ||
+            scene.labels.some(label => typeof label !== 'string' || !label.trim() || label.length > 34)))) {
+        throw new Error('Custom scene ' + (index + 1) + ' has invalid visual or narration data.');
+      }
+    }
+    return;
+  }
   if (typeof storyboard?.title !== 'string' || !storyboard.title.trim() ||
       !Array.isArray(storyboard.scenes) || storyboard.scenes.length !== MODES.length) {
     throw new Error('Provide a title and five circuit scenes.');
@@ -54,6 +70,12 @@ function buildCaptions(alignment, offset, endFrame) {
   }));
 }
 
+export class NarrationDurationError extends Error {
+  constructor(seconds) {
+    super('Measured narration is ' + seconds.toFixed(2) + ' seconds. Revise for 60–120 seconds.');
+  }
+}
+
 export function buildTimeline(storyboard, tracks) {
   validateStoryboard(storyboard);
   if (tracks.length !== storyboard.scenes.length) throw new Error('Missing audio tracks.');
@@ -66,7 +88,8 @@ export function buildTimeline(storyboard, tracks) {
     if (!asset || !Number.isFinite(durationMs) || durationMs <= 0 || invalidMark) {
       throw new Error('Missing or invalid audio timing for ' + scene.id + '.');
     }
-    const cues = occurrences(alignment, scene.cue);
+    const cues = storyboard.kind === 'custom' && scene.cue === undefined && alignment.length ? [0] :
+      typeof scene.cue === 'string' ? occurrences(alignment, scene.cue) : [];
     if (cues.length !== 1) throw new Error('Speech alignment could not resolve the cue in ' + scene.id + '.');
     const startFrame = toFrame(totalMs);
     const speechEndFrame = startFrame + toFrame(durationMs);
@@ -85,7 +108,7 @@ export function buildTimeline(storyboard, tracks) {
 
   const durationInFrames = scenes.at(-1).endFrame;
   if (durationInFrames < 60 * FPS || durationInFrames > 120 * FPS) {
-    throw new Error('Measured narration is ' + (durationInFrames / FPS).toFixed(2) + ' seconds. Revise for 60–120 seconds.');
+    throw new NarrationDurationError(durationInFrames / FPS);
   }
-  return {title: storyboard.title, durationInFrames, scenes};
+  return {title: storyboard.title, ...(storyboard.kind === 'custom' ? {kind: 'custom'} : {}), durationInFrames, scenes};
 }

@@ -106,6 +106,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
   return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
+    const singleProject = /^\/api\/v1\/projects\/([^/]+)$/.exec(url.pathname);
+    const deleteRequest = Boolean(singleProject && request.method === "DELETE");
     const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
     const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs)$/.exec(url.pathname);
     const storyboardResource = /^\/api\/v1\/(jobs|storyboards)\/([^/]+)$/.exec(url.pathname);
@@ -118,10 +120,19 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
 
     try {
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
-          (storyboardPost && request.method === "POST")) {
+          (storyboardPost && request.method === "POST") || deleteRequest) {
         if (request.headers.origin !== `http://${host}`) {
           request.resume();
           throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
+        }
+        if (deleteRequest) {
+          request.resume();
+          const id = singleProject![1];
+          const result = projectIdPattern.test(id) ? store.deleteProject(id, accountId) : "not_found";
+          if (result === "not_found") throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          if (result === "busy") throw new RequestError(409, "PROJECT_BUSY", "Wait for the current storyboard or render job to finish before deleting.");
+          response.writeHead(204);
+          return response.end();
         }
         if (draftMatch) {
           const id = draftMatch[1];
@@ -193,13 +204,15 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         const draft = normalizeDraft(await readJson(request));
         const result = store.create(accountId, draft, key);
         if (!result) throw new RequestError(409, "IDEMPOTENCY_KEY_REUSED", "This key was used with different project input.");
+        if (result.kind === "deleted") throw new RequestError(410, "PROJECT_DELETED", "That project was deleted. Start a new explainer to create another project.");
         response.setHeader("Location", result.location);
         return write(result.status, result.json);
       }
 
       if (!read || draftMatch || storyboardPost) {
         request.resume();
-        response.setHeader("Allow", draftMatch ? "PATCH" : storyboardPost ? "POST" : collection ? "GET, HEAD, POST" : "GET, HEAD");
+        response.setHeader("Allow", draftMatch ? "PATCH" : storyboardPost ? "POST" : collection ? "GET, HEAD, POST" :
+          singleProject ? "GET, HEAD, DELETE" : "GET, HEAD");
         throw new RequestError(405, "METHOD_NOT_ALLOWED", "This method is not available for this route.");
       }
       if (storyboardResource) {

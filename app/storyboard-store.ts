@@ -67,7 +67,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
       AND json_extract(result_json, '$.becameCurrent') = 0
     ORDER BY created_at_ms DESC, id DESC`);
   const activeForRevision = db.prepare(`SELECT * FROM storyboard_jobs WHERE project_id = ? AND source_draft_revision = ?
-    AND expected_storyboard_id IS ? AND instruction IS ? AND target_scene_id IS ? AND status IN ('queued','running') LIMIT 1`);
+    AND expected_storyboard_id IS ? AND instruction IS ? AND target_scene_id IS ? AND mode = 'live' AND status IN ('queued','running') LIMIT 1`);
   const claimable = db.prepare(`SELECT id FROM storyboard_jobs WHERE status = 'queued'
     OR (status = 'running' AND lease_until_ms <= ?) ORDER BY created_at_ms, id LIMIT 1`);
   const claim = db.prepare(`UPDATE storyboard_jobs SET status = 'running', claim_token = ?, lease_until_ms = ?
@@ -134,7 +134,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
           throw new StoryboardError("INVALID_SCENE", "Choose a scene from the selected storyboard.");
         }
       }
-      preflight(project, config.mode);
+      preflight(project);
       const instruction = "instruction" in input ? input.instruction : null;
       const sceneId = "instruction" in input ? input.targetSceneId : null;
       const now = Date.now();
@@ -172,6 +172,9 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
         const row = job.get(id);
         if (!row) throw new Error("Missing storyboard job.");
         const input = asJob(row);
+        if (input.input.mode !== "live") {
+          throw new StoryboardError("LEGACY_STORYBOARD_JOB", "This earlier job was retired. Create a storyboard from your saved idea.", true);
+        }
         const draft = selectDraft.get(input.projectId, input.input.sourceDraftRevision);
         if (!draft) throw new Error("Missing saved idea.");
         const source: ProjectDraft = { title: String(draft.title), notes: String(draft.notes),
@@ -180,9 +183,8 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
           ? getVersion(input.input.expectedStoryboardVersionId) : undefined;
         if (input.type === "storyboard_revision" && !parent) throw new Error("Missing storyboard revision base.");
         const content = parent
-          ? await reviseStoryboard(parent, source, String(row.instruction), input.input.targetSceneId,
-            input.input.mode, String(row.model), signal.signal)
-          : await generateStoryboard(source, input.input.mode, String(row.model), signal.signal);
+          ? await reviseStoryboard(parent, source, String(row.instruction), input.input.targetSceneId, String(row.model), signal.signal)
+          : await generateStoryboard(source, String(row.model), signal.signal);
         if (stopped) return;
         transaction(() => {
           if (job.get(id)?.claim_token !== token) return;

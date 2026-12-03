@@ -172,3 +172,19 @@ input[type=range].scrubber { min-height: 44px; touch-action: pan-y; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+.home-sign-out button {
+  min-height: 44px;
+  padding: .5rem .75rem;
+  border: 1px solid #49385a;
+  border-radius: .625rem;
+  color: #f6f2fb;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.home-sign-out button:hover { background: #271a38; }
+.home-sign-out button:focus-visible { outline: 2px solid #bc8df8; outline-offset: 3px; }
+@media (max-width: 767px) {
+  .header-nav .home-sign-out { margin-top: .375rem; }
+  .header-nav .home-sign-out button { width: 100%; text-align: left; font-size: 1rem; }
+}

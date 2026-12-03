@@ -1,4 +1,5 @@
 import React from 'react';
+import {CustomExplainer} from './custom-video.jsx';
 import {AbsoluteFill, Audio, Composition, Sequence, registerRoot, staticFile, useCurrentFrame} from 'remotion';
 import {FPS, WIDTH, HEIGHT} from './timeline.mjs';
 
@@ -108,16 +109,15 @@ function Explainer({timeline}) {
 }
 
 function Root() {
-  return <Composition
-    id="TeachSceneCircuit"
-    component={Explainer}
-    width={WIDTH}
-    height={HEIGHT}
-    fps={FPS}
-    durationInFrames={1}
-    defaultProps={{timeline: {title: '', durationInFrames: 1, scenes: []}}}
-    calculateMetadata={({props}) => ({durationInFrames: props.timeline.durationInFrames})}
-  />;
+  const common = {
+    width: WIDTH, height: HEIGHT, fps: FPS, durationInFrames: 1,
+    defaultProps: {timeline: {title: '', durationInFrames: 1, scenes: []}},
+    calculateMetadata: ({props}) => ({durationInFrames: props.timeline.durationInFrames}),
+  };
+  return <>
+    <Composition id="TeachSceneCircuit" component={Explainer} {...common} />
+    <Composition id="TeachSceneCustom" component={CustomExplainer} {...common} />
+  </>;
 }
 
 registerRoot(Root);

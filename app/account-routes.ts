@@ -84,7 +84,7 @@ export function accountApi(accounts: ReturnType<typeof accountStore>, signIn: st
       request.resume();
       accounts.revoke(request.headers.cookie);
       response.setHeader("Set-Cookie", sessionCookie());
-      return redirect(response, "/sign-in");
+      return redirect(response, url.searchParams.get("next") === "/" ? "/" : "/sign-in");
     }
 
     const form = await formBody(request);

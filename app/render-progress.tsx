@@ -75,6 +75,8 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
       {notice && <p className="notice" role="alert">{notice}</p>}
       {job?.failure && <p className="notice" role="alert">{job.failure.message}</p>}
       {job?.status === "succeeded" ? <p className="description">The finished MP4 was verified and saved locally.</p> : job && (
+        <>
+        <h3>Processing pipeline</h3>
         <ol className="render-steps">
           {steps.map(([stage, label], index) => (
             <li key={stage} aria-current={index === currentStep ? "step" : undefined}>
@@ -84,12 +86,46 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
             </li>
           ))}
         </ol>
+        </>
       )}
       {job?.status === "running" && job.progressPercent !== null && (
         <label className="render-meter">Render progress {job.progressPercent}%
           <progress value={job.progressPercent} max={100} />
         </label>
       )}
+    </section>
+  );
+}
+
+export function RenderScreen({ title, job, notice, hasVideo, onBack, onPreview }: {
+  title: string; job: RenderJob; notice: string; hasVideo: boolean; onBack: () => void; onPreview: () => void;
+}) {
+  const failed = job.status === "failed";
+  return (
+    <section className="video-preview">
+      <div className="dashboard-heading">
+        <div>
+          <p className="context">Video &amp; Share</p>
+          <h1>{title}</h1>
+        </div>
+        <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
+      </div>
+      <div className="render-layout">
+        <div>
+          <RenderProgress job={job} notice={notice} />
+          {!failed && <p className="description">You can return to My videos while your video renders.</p>}
+          {hasVideo && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
+        </div>
+        <aside className="panel render-specs">
+          <h2>Video export</h2>
+          <dl className="video-specs">
+            <div><dt>Format</dt><dd>Vertical MP4</dd></div>
+            <div><dt>Resolution</dt><dd>1080 × 1920</dd></div>
+            <div><dt>Frame rate</dt><dd>30 fps</dd></div>
+          </dl>
+          {!failed && <p className="description">Download becomes available after verification.</p>}
+        </aside>
+      </div>
     </section>
   );
 }

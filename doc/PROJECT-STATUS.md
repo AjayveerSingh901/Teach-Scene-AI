@@ -1,35 +1,39 @@
 # TeachScene AI Project Status
 
-Updated 2 December 2026.
+Updated 3 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
 Update this document in the same change as each feature. Record the outcome, where it lives, how it was verified, and what is pending. Mark a feature **Verified** only after it has passed a relevant check. Record failures or verification limits when they apply.
 
-## Development sequence
+## Feature status
 
 | # | Feature | Status | Exit check |
 | --- | --- | --- | --- |
 | 1 | Local app scaffold | Verified | Start one server, load the React studio, and check the same-origin health route. |
 | 2 | SQLite and My Videos | Verified | Create a blank project, list it, restart the app, and reopen it. |
-| 3 | Idea and autosave | Verified | Save a topic, notes, or script. Recover acknowledged edits after a reload and handle a competing save. |
-| 4 | Storyboard generation | Verified | Turn the saved idea into one reviewable storyboard with narration and planned motion. |
-| 5 | Storyboard revisions | Verified | Revise a scene conversationally while retaining the previous valid version. |
-| 6 | Render approval and progress | Verified | Approve one exact storyboard, reuse the existing pipeline, and observe the job through verification. |
+| 3 | Idea and manual save | Verified | Save a topic, notes, or script. Recover acknowledged edits after a reload and handle a competing save. |
+| 4 | Storyboard generation | Verified with live Gemini | A saved water-cycle idea produced a four-scene storyboard in the browser. |
+| 5 | Storyboard revisions | Verified with live Gemini | A whole-storyboard edit succeeded in the browser and the previous version remained available. |
+| 6 | Render approval and progress | Verified for circuit visuals | Approve a storyboard, track its render, and reopen the approved version with progress. |
 | 7 | Video preview and MP4 download | Verified | Play, seek, mute, and download the same verified version. |
 | 8 | Render recovery | Planned | Resume or retry an interrupted render and retain the last verified video. |
 | 9 | Caption-only edits | Planned | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
 | 10 | Planning and reusable formats | Planned | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
 | 11 | Sharing board and post drafts | Planned | Select an exact video, download it, and review and edit an optional AI-generated post caption when a compatible destination is available. |
 | 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
-| 13 | Public homepage | Verified | Build the approved homepage and its demo. The local creation CTA opens the studio. |
+| 13 | Public homepage | Verified | Check the responsive homepage, interactive demo, and session-aware navigation. |
 | 14 | Local accounts and private workspaces | Verified | Sign up, sign in and out, and verify that one account cannot read or change another account’s projects or media. |
+| 15 | My Videos dashboard | Verified | Start a draft, reopen work at the relevant stage, and retain an earlier verified video after a render failure. |
+| 16 | Project deletion and homepage sign-out | Verified | Confirm deletion, check access to deleted resources, and sign out from the homepage. |
+| 17 | Project navigation and render resume fixes | Verified | Show the browser 404, create a fresh draft after a deleted retry, and reopen the approved storyboard. |
+| 18 | MP4 export for custom storyboards | Verified locally | Render, play, and download a narrated and captioned vertical MP4 from an approved diagram or process storyboard. |
 
 The approved account screens now support the local studio. Hosted authentication and persistence are future product work.
 
 ## Build and hosting decisions
 
-- A playable captioned MP4 completed the first studio milestone. Product work now starts with the public homepage and account flow. SQLite stays the local workspace database.
+- The local studio includes the homepage, accounts, My Videos, and the first verified captioned MP4. SQLite is the local workspace database.
 - Use MongoDB Atlas for the hosted product database. Media storage and its migration will be discussed separately.
 
 ## Evidence
@@ -48,9 +52,9 @@ The approved account screens now support the local studio. Hosted authentication
 - The dashboard creates a saved blank draft with **New video** and lists saved projects by update time. Each row opens a direct project URL with its saved title and input. The default database is `%LOCALAPPDATA%/TeachSceneAI/data/teachscene.sqlite`. Set `TEACHSCENE_DB_PATH` to use another file.
 - Implementation: `app/projects.ts`, `app/project-routes.ts`, `app/project-types.ts`, and `app/studio.tsx`. The first SQLite migration creates the project, draft, and idempotency tables. The API supports `POST /api/v1/projects`, paginated `GET /api/v1/projects`, and `GET /api/v1/projects/{id}`.
 - Verification: TypeScript, the production build, and all three prototype tests passed. HTTP smoke checks against the built server used an isolated SQLite file and verified creation, concurrent idempotent replay, input validation, pagination, the project page route, and reopening the same projects after a process restart. SQLite reported WAL mode and no foreign-key violations.
-- Coverage: the built HTML and client bundle were served successfully. Browser interaction was not exercised. The project detail shows the saved draft. Editing and autosave are the next feature.
+- Coverage: the built HTML and client bundle were served successfully. Browser interaction was not exercised. The project detail shows the saved draft. The initial Idea editor is recorded below.
 
-### Idea and autosave
+### Initial Idea editor
 
 - Open a project to edit its title, topic, notes, or draft script. The editor saves after a short pause and offers **Save now**, **Saving**, **Saved**, and retry feedback.
 - A revision conflict keeps edits in the open tab. The creator can review the latest saved draft, choose it, or reapply their edited fields against it. The editor checks whether a lost save response had already committed the submitted values. Leaving with unsaved edits triggers the browser's leave-page guard.
@@ -59,7 +63,7 @@ The approved account screens now support the local studio. Hosted authentication
 
 ### Storyboard generation
 
-- From a saved idea, **Create storyboard** queues a durable job. The review screen shows ordered scenes, narration, planned motion, cues, review flags, and an estimated duration. The offline circuit example reuses the verified prototype narration. Custom ideas use opt-in Gemini mode.
+- From a saved idea, **Create storyboard** queues a durable job. The review screen shows ordered scenes, narration, planned motion, cues, review flags, and an estimated duration. At this milestone, the circuit example reused the verified prototype narration and custom ideas used opt-in Gemini. The product planning update below replaced that routing.
 - SQLite migration 2 adds storyboard versions and jobs. The generation request records the exact saved idea revision and expected current storyboard. An older result remains reviewable without replacing the current board, and invalid results leave the last valid board available. Interrupted worker jobs can be reclaimed once their lease expires.
 - Implementation: `app/storyboard-generator.ts`, `app/storyboard-store.ts`, `app/storyboard-review.tsx`, and the shared Gemini client in `prototype/gemini.mjs`.
 - Verification: TypeScript, the production build, and all three timeline tests passed. An isolated HTTP and SQLite run verified the upgrade from migration 1, offline generation, idempotent replay, mocked Gemini generation, invalid-cue rejection, stale completion, saved versions across restart, and expired-lease recovery.
@@ -72,7 +76,7 @@ The approved account screens now support the local studio. Hosted authentication
 
 ### Storyboard revisions
 
-- From the current storyboard, choose one scene or the whole storyboard and describe a change. Each accepted revision creates a new version with a parent link and highlights changed scenes. The previous version remains reviewable. Offline mode offers the existing circuit opening-sentence example. Gemini mode accepts custom revision instructions.
+- From the current storyboard, choose one scene or the whole storyboard and describe a change. Each accepted revision creates a new version with a parent link and highlights changed scenes. The previous version remains reviewable. This milestone introduced both an offline example revision and Gemini revisions. The product planning update below retired the example.
 - Implementation: `app/storyboard-review.tsx`, `app/storyboard-generator.ts`, `app/storyboard-store.ts`, and `POST /api/v1/projects/{projectId}/storyboard-revisions`. SQLite migration 3 adds the instruction and optional scene target to persisted jobs. A stale or invalid revision leaves the current board intact.
 - Verification: TypeScript, the production build, and three prototype tests passed. Isolated HTTP tests verified migration from schema 2, the offline revision, mocked Gemini edits for a single scene and whole storyboard, idempotent replay, unaffected scenes, version history, invalid and stale outcomes, and restart persistence. Browser interaction and live Gemini calls were not exercised.
 
@@ -150,4 +154,93 @@ The approved account screens now support the local studio. Hosted authentication
 - This snapshot includes the Stitch account screens, SQLite account and project isolation, legacy project recovery, the browser-friendly project 404, and the mobile homepage with shared branding and account-aware links.
 - Keep SQLite for local development. The hosted product will use MongoDB Atlas once the persistence layer is implemented and verified. Media storage, public deployment, and the remaining studio features are separate milestones.
 
-Render recovery and the remaining studio features stay in the backlog.
+### My Videos dashboard
+
+- The signed-in dashboard adapts the approved Stitch layout for real workspace data. The first visit offers **Create an explainer**. Saved project cards show the title, last draft update, current stage, and an action to reopen the project. A recent-project panel provides another way back to the last updated project.
+- A draft opens in Idea, a storyboard based on the current draft opens for review, and a verified video opens in **Video & Share**. Queued and active renders show progress. A failed render shows **Needs attention** and keeps the last verified MP4 available when one exists. An earlier storyboard remains reachable from Idea after a draft update.
+- Verification: Type checking, the build, and all three existing tests passed. Headless Chrome and an isolated SQLite workspace checked first-run creation, actual offline storyboard generation, draft and storyboard resume, simulated queued/running/failed render states, byte-range delivery from a previously verified MP4, account isolation, pagination, and layouts from 320 to 1440 pixels.
+
+### Project deletion and homepage sign-out
+
+- **Delete** on a My Videos card opens a project-specific confirmation. On confirmation, the project and its video versions disappear from the workspace. Direct browser, storyboard, job, and media links become inaccessible. SQLite migration 6 records the deletion and retains the records and MP4s on disk. An owner can repeat the request safely, and queued or running work blocks deletion.
+- Signed-in visitors can **Sign out** from the homepage header, mobile menu, or footer. It revokes the current session and returns to the signed-out homepage.
+- Verification: Type checking, the build, and all three existing tests passed. Chrome checked desktop and phone-width controls, confirmation, cancellation and quick reopening, and homepage sign-out. An isolated SQLite fixture and HTTP checks verified ownership, same-origin requests, active storyboard and render guards, repeat deletion, replay of a deleted create request, and denial of direct links while preserving the media file.
+
+### Manual Idea saving and Gemini-only planning
+
+- The planning screen writes changed fields only when the creator submits **Save idea**. Unsaved edits block storyboard creation and still trigger a leave-page warning. Existing save validation and conflict recovery apply to manual saves.
+- The planning and storyboard screens removed example buttons and sample-mode prompts. New storyboard generation and revisions use Gemini with the explicitly saved idea. Old sample jobs cannot generate new boards. Existing projects, storyboards, and verified videos remain accessible. Export for newly generated visuals is pending.
+- Verification: Type checking, the production build, and all three existing tests passed. Chrome confirmed typing produced no background write, **Save idea** persisted the revision, and storyboard creation unlocked after saving. A controlled Gemini response verified creation, review, and a scoped revision. Live generation returned Google HTTP 503 during verification, so successful live output remains unverified.
+
+### Gemini capacity handling
+
+- Gemini storyboard and revision requests retry HTTP 503 twice with increasing delays and a single request deadline. The studio explains upstream capacity, quota, or configuration failures while keeping the saved idea available.
+- Type checking, the production build, and all three existing tests passed. A controlled provider test verified recovery after two busy responses, the retry limit, and the quota and configuration messages. Live generation probes received HTTP 503 from Google, including simple prompts and a Flash-Lite storyboard attempt. Live generation remains blocked by the provider response.
+
+### Project navigation and render resume review
+
+- Browser project links with a trailing slash or invalid ID now show the same **Project unavailable** page as other unavailable project links. Direct URLs for another account show **Back to My Videos**. The API retains its JSON errors.
+- The dashboard retains the create request key after an uncertain failure and clears it after a definitive `PROJECT_DELETED` response. The next click starts a fresh draft.
+- Reopening a queued or running render shows the storyboard used for approval. When another version is displayed, **View storyboard for this render** opens the approved version.
+- Type checking, the production build, and all three existing tests passed. Chrome and an isolated SQLite workspace verified the two-account browser error and return link, a lost-response create retry followed by deletion and a new draft, and render progress for an earlier approved storyboard after a newer revision.
+
+- Failed renders also show **View storyboard for this render** when another version is on screen. Chrome verified that the link opens the approved storyboard after failure while the project is open and after reopening it from My Videos. Type checking, the build, and all three existing tests passed.
+
+### Storyboard generation and revision verification
+
+- In a disposable workspace, a controlled Gemini response produced a three-scene storyboard from the explicitly saved draft. A targeted revision preserved the original version, kept the unaffected scenes identical, and made the revised version current.
+- Live Gemini generation and an independent live revision of a saved storyboard each received HTTP 503 and ultimately timed out. The saved idea remained available after the generation failure, and the prior storyboard stayed current after the revision failure. Successful live output remains pending.
+
+### 2026-12-03 Gemini storyboard recovery
+
+- Switched the default to Gemini Flash-Lite after the prior model returned HTTP 503 and later timed out. The local model override still takes precedence.
+- Clarified the narration word count after two live replies fell below the 60-second minimum. The existing 60 to 120 second validation still applies.
+- Generated the saved water-cycle idea through the browser and revised its narration with live Gemini. The revised four-scene storyboard was estimated at 1:02, with the original accessible through version review. The model added review flags to three corrected scenes. The studio still shows video export pending for these visuals.
+
+### Storyboard eligibility and Gemini credentials review fixes
+
+- Storyboard review and render approval share the same eligibility check for circuit scene order, supported motion, cue validity, and blocking review flags. The studio shows the reason when the storyboard is blocked.
+- Gemini HTTP 400 responses identifying an invalid API key now produce a non-retryable configuration error in generation and revision. Provider error bodies stay out of user-facing messages.
+- Verification covered type checking, the production build, and all three existing tests. An isolated SQLite check compared eligibility and render approval for six invalid boards and confirmed a valid circuit board queued. Mocked Gemini responses exercised invalid and expired keys, unrelated JSON and non-JSON HTTP 400 responses, and quota errors in both generation and revision. Live Gemini and browser checks were not rerun.
+
+### MP4 export for custom storyboards
+
+- Custom storyboards can render diagram and process scenes with optional approved visual labels. The water-cycle composition animates evaporation, condensation, precipitation, and collection. Other topics use reusable diagram and process graphics. Motion and burned-in captions use the same word timings from the existing single Windows narrator. The render checks actual duration and provides specific feedback outside 60 to 120 seconds.
+- The studio adapts the Stitch [Rendering](https://stitch.withgoogle.com/projects/2018989880669039532?screen=8ed7069c6b914897991f1c00673f553c) and [Ready](https://stitch.withgoogle.com/projects/2018989880669039532?screen=b87ca30595f644c8a016fd7396544c5e) screens. It shows live render stages, native preview controls, version choice, verified 1080 × 1920 MP4 specs, and download. Sharing and caption editing are future milestones.
+- Verification: Type checking, production build, and four tests passed. A disposable local account and saved storyboard produced a 97.984-second, 1080 × 1920, 30 fps H.264/AAC MP4. The HTTP checks compared preview-range bytes to the MP4 download and reopened the same verified video after a server restart. The final Ready screen played that export in the browser. A separate live Gemini request produced a four-scene render-eligible storyboard with visual labels. The real render used the saved test storyboard.
+
+### Custom storyboard export review fixes
+
+- Custom render input and the render timeline retain the approved motion description and cue action alongside the narration cue.
+- Storyboard revisions can remove visual labels with an empty array. Omitting the field preserves existing labels, and replacement labels use the existing validation.
+- Type checking, the production build, and four tests passed. Mocked generation and revisions verified motion and cue action through render input serialization and timeline assembly, as well as label preservation, replacement, removal, and invalid input. MP4 encoding and browser playback were not rerun.
+
+### Approved motion in exported animation
+
+- The custom Remotion composition applies the approved direction at the narration cue. Diagram and process graphics and water-cycle foreground elements support fades, directional slides, pulses, growth, traces, highlighting, and still poses. Existing descriptions outside these actions use the default highlight. The storyboard prompts steer new and revised directions toward supported effects.
+- Type checking, the production build, and five tests passed. Four short H.264 MP4s used the same storyboard timing with fade and slide directions for a labeled diagram and a water-cycle scene. Decoding frames before and after the cue confirmed distinct motion in both templates.
+
+### Approved highlight targets
+
+- A named highlight applies at the narration cue to the matching label or visible water-cycle element. Longer labels take priority over overlapping shorter labels, and references in the timing clause do not select extra targets. Existing scenes without a matching target retain the default emphasis.
+- Type checking, the production build, and six tests passed. Four short MP4s changed only the approved target. Decoded frames confirmed distinct label highlights and distinct sun and cloud highlights at the same cue, with no target-dependent highlight before the cue.
+
+### Manual studio QA on 3 December 2026
+
+- An isolated browser run verified the My Videos dashboard and recent-project link, explicit Idea saving and two-tab conflict recovery, delete-dialog cancellation and focus return, and desktop and mobile homepage sign-out. The second account received **Project unavailable** with a working return link for the owner's project. An isolated API check confirmed soft deletion of a disposable draft and repeat deletion.
+- Simulated Gemini responses supplied a four-scene water-cycle storyboard and a scoped revision. The original stayed accessible. The real render resumed after reopening the project and produced a 90.283-second 1080 × 1920, 30 fps H.264/AAC MP4. Browser playback, mute, download, and reopening the same verified video passed. Decoded frames confirmed the revised cloud highlight after its narration cue. Type checking, the build, and all six tests passed.
+- The water-cycle export omits approved visual labels. The Evaporation storyboard and render timeline both contained **Sun** and **Water vapor**. The exported graphic displayed the sun and arrows without those labels. The water-cycle renderer exits before the generic label-rendering branch. This remains open.
+
+### Studio release sign-off on 3 December 2026
+
+- QA and code review passed per the project owner. This release includes the My Videos dashboard, manual Idea saving, Gemini storyboard generation and revision, and custom MP4 export with approved motion and cue-driven highlights.
+- The manual QA record above tracks the remaining water-cycle visual label display issue. Render recovery is the next feature milestone.
+
+## What we’ll build next
+1. **Render recovery.** Retry an interrupted render and keep the last verified video accessible.
+2. **Caption-only edits.** Correct caption text and export a new MP4 with the existing narration and timing.
+3. **Planning and reusable formats.** Brainstorm from Idea or reuse the teaching structure of a previous video.
+4. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
+5. **First publishing connector.** Verify publishing and supported scheduling for one destination.
+
+Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.

@@ -14,7 +14,6 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 
 const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 const files = new Map([
-  ["/", ["home.html", "text/html; charset=utf-8"]],
   ["/assets/auth.css", ["assets/auth.css", "text/css; charset=utf-8"]],
   ["/assets/auth.js", ["assets/auth.js", "text/javascript; charset=utf-8"]],
   ["/studio", ["index.html", "text/html; charset=utf-8"]],
@@ -42,10 +41,14 @@ function sendJson(response: ServerResponse, status: number, body: object, head: 
   response.end(head ? undefined : JSON.stringify(body));
 }
 
-const publicHome = files.get("/")!;
+const homeTemplate = readFileSync(new URL("home.html", import.meta.url), "utf8");
+const publicHome = {
+  type: "text/html; charset=utf-8",
+  body: Buffer.from(homeTemplate.replace(/<!--signed-in-only-->[\s\S]*?<!--\/signed-in-only-->/g, "")),
+};
 const signedInHome = {
   ...publicHome,
-  body: Buffer.from(publicHome.body.toString("utf8")
+  body: Buffer.from(homeTemplate
     .replace(/<!--signed-out-only-->[\s\S]*?<!--\/signed-out-only-->/g, "")
     .replaceAll('href="/sign-in">Sign in', 'href="/studio">My Videos')
     .replace(/href="\/sign-up">\s*Create an explainer\s*<\/a>/, 'href="/studio">My Videos</a>')),
@@ -91,19 +94,21 @@ const server = createServer((request, response) => {
     return;
   }
 
-  const projectId = path.startsWith("/projects/") ? path.slice("/projects/".length) : "";
-  const projectPage = projectIdPattern.test(projectId);
+  const projectPage = /^\/projects\/([^/]+)\/?$/.exec(path);
+  const projectId = projectPage?.[1] ?? "";
+  const validProjectId = projectIdPattern.test(projectId);
   const videoRequest = path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path);
   const projectRequest = path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
     path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
-  let projectUnavailable = false;
-  if (projectPage || path === "/studio" || videoRequest || projectRequest) {
+  let projectUnavailable = Boolean(projectPage && !validProjectId);
+  if (validProjectId || path === "/studio" || videoRequest || projectRequest) {
     if (!workspace || !handleVideos || !handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
     const accountId = workspace.accounts.userId(request.headers.cookie);
     if (!accountId) {
       request.resume();
       if (videoRequest || projectRequest) return reject(401, "SIGN_IN_REQUIRED", "Sign in to access the studio.");
-      return redirect(response, projectPage ? `/sign-in?next=${encodeURIComponent(path)}` : "/sign-in");
+      const returnTo = validProjectId ? `?next=${encodeURIComponent(`/projects/${projectId}`)}` : "";
+      return redirect(response, `/sign-in${returnTo}`);
     }
     if (videoRequest) {
       void handleVideos(request, response, url, accountId);
@@ -113,12 +118,12 @@ const server = createServer((request, response) => {
       void handleProjects(request, response, url, host, accountId);
       return;
     }
-    projectUnavailable = projectPage && !workspace.owns(projectId, accountId);
+    projectUnavailable = validProjectId && !workspace.owns(projectId, accountId);
   }
   let asset = projectUnavailable ? unavailableProject : files.get(projectPage ? "/studio" : path);
   if (path === "/") {
     response.setHeader("Vary", "Cookie");
-    if (workspace?.accounts.userId(request.headers.cookie)) asset = signedInHome;
+    asset = workspace?.accounts.userId(request.headers.cookie) ? signedInHome : publicHome;
   }
   const health = path === "/api/v1/health";
 

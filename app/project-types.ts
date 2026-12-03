@@ -10,7 +10,8 @@ export type ProjectSummary = {
   title: string;
   updatedAt: string;
   latestReadyVideoVersionId: string | null;
-  recentJobStatus: string | null;
+  recentJobStatus: RenderJob["status"] | null;
+  hasCurrentStoryboard: boolean;
 };
 
 export type ProjectPage = { items: ProjectSummary[]; nextCursor: string | null };
@@ -19,7 +20,7 @@ export type Project = Omit<ProjectSummary, "recentJobStatus"> & ProjectDraft & {
   draftRevision: number;
   format: null;
   currentStoryboardVersionId: string | null;
-  storyboardMode: "sample" | "live";
+  storyboardMode: "live";
   recentJobs: StoryboardJob[];
   earlierStoryboardVersionIds: string[];
   recentRenderJob: RenderJob | null;

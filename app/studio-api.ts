@@ -6,7 +6,7 @@ export class ApiError extends Error {
 
 export async function readApi<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
-  const data = await response.json();
+  const data = response.status === 204 ? undefined : await response.json();
   if (!response.ok) throw new ApiError(data.error?.message ?? "The studio could not complete the request.", data.error?.code);
   return data as T;
 }

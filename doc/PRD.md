@@ -26,7 +26,7 @@ Implementation proceeds at the owner’s pace. The verification plan covers the 
 | --- | --- |
 | Product | TeachScene AI, an educational motion-graphics studio for creating and distributing 60–120 second explainers. |
 | Deployment | One private workspace on the owner’s Windows laptop, with SQLite and local media storage. Hosting and object storage can be evaluated after the local prototype. |
-| Creation | AI planning, combined storyboard and script, conversational revisions, autosave, local rendering, and MP4 preview and export. |
+| Creation | AI planning, combined storyboard and script, conversational revisions, manual saving, local rendering, and MP4 preview and export. |
 | Voice and synchronization | English narration and captions. Use one shared timing pass for each approved narration artifact. Hindi follows the English workflow. |
 | Sharing | Download MP4 first. Add direct publishing one connector at a time. Choose one connected destination per confirmation. Show scheduling where supported, a per-video share history, and an optional AI post-caption draft. |
 | Delivery | Proceed by milestone exit criteria at the owner’s pace. |
@@ -100,7 +100,7 @@ The **post caption** is editable text sent with a publication. **On-screen capti
 | FR-04 | Approve and start generation in one action. | Store the exact displayed version, atomically save the job, and return the same job for a duplicate click. Resolve a pending save or revision before accepting approval. |
 | FR-05 | Generate narration, synchronized graphics and captions. | Render a playable MP4 from the approved narration and shared timing. Report actual duration and flag any blocker that needs a storyboard change. |
 | FR-06 | Preview, edit caption text, export. | Play, pause, seek, mute and adjust volume. Caption-only edits retain audio timing. Download uses the exact verified video selected in the preview. |
-| FR-07 | Autosave and recover. | Show Saving, Saved or a recovery action. Reopen restores acknowledged work and job status. Resolve conflicting saves without discarding a pending edit. |
+| FR-07 | Save manually and recover. | Show Saving, Saved or a recovery action. Reopen restores acknowledged work and job status. Resolve conflicting saves without discarding a pending edit. |
 | FR-08 | Connect a supported destination. | Show the verified account and its supported capabilities. A canceled login, denied permission or disconnection leaves the MP4 and composer draft accessible. |
 | FR-09 | Publish or schedule a selected version. | Persist destination, MP4 reference, caption and time before acknowledging confirmation. The worker publishes when eligible and running, then records the result. |
 | FR-10 | Manage pending posts. | Edit metadata, replace the video, reschedule or cancel before submission is committed. After that point show the actual provider outcome. |
@@ -220,7 +220,7 @@ Set dates after the owner has sized the work or when a milestone needs a deadlin
 | Milestone | Work | Exit condition |
 | --- | --- | --- |
 | **1. Prove generation** | Build a local sample from an approved storyboard, synthesize the selected voice and render a timed diagram with captions. | A roughly 90-second MP4 plays correctly and a spoken-line edit produces a synchronized new render. |
-| **2. Build the local studio** | Connect the three screens to SQLite, local media and the render worker. Add planning, revisions, autosave and progress. | A creator can complete the flow and reopen the same project after an app restart. |
+| **2. Build the local studio** | Connect the three screens to SQLite, local media and the render worker. Add planning, revisions, manual saving and progress. | A creator can complete the flow and reopen the same project after an app restart. |
 | **3. Validate output and recovery** | Test duration boundaries, caption edits, interrupted jobs and preview/export version integrity. | Local acceptance checks pass and a creator can download the exact preview. |
 | **4. Qualify the first direct-publishing connector** | Test an eligible account, consent, media delivery, applicable disclosures and any supported scheduling. | Enable each capability only after its controlled acceptance checks pass, including cancellation and ambiguous responses. MP4 remains usable independently. |
 | **5. Review V1** | Review the sample explainer and failed cases. Verify the implementation defaults and record evidence for each release condition. | The owner reviews the studio and export checks, plus the connector checks for any capability being enabled. |
@@ -276,7 +276,7 @@ The references describe provider capabilities. Record the tested API or model ve
 
 ## 18. V1 Definition of Done
 
-- [ ] A creator can run TeachScene AI on the laptop and complete **Idea → Storyboard → Video & Share**, including optional planning, conversational edits and autosave.
+- [ ] A creator can run TeachScene AI on the laptop and complete **Idea → Storyboard → Video & Share**, including optional planning, conversational edits and manual saving.
 - [ ] A verified vertical English explainer runs for 60–120 seconds and contains approved narration, synchronized motion graphics and editable on-screen captions.
 - [ ] A caption correction and a narration revision produce the expected new video version. Preview and download use the exact selected MP4.
 - [ ] Restart, incomplete render, provider failure and competing-save tests preserve acknowledged work and recover in the expected state.

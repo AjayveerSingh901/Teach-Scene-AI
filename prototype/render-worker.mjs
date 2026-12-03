@@ -4,7 +4,7 @@ import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {browserPath, renderVideo, verifyVideo} from './media.mjs';
 import {narrateScene} from './providers.mjs';
-import {buildTimeline, validateStoryboard} from './timeline.mjs';
+import {buildTimeline, NarrationDurationError, validateStoryboard} from './timeline.mjs';
 
 let finished = false;
 process.on('disconnect', () => { if (!finished) process.exit(1); });
@@ -58,7 +58,7 @@ process.once('message', async ({storyboard, directory}) => {
     }});
   } catch (error) {
     process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
-    report({failed: true});
+    report({failed: true, durationOutsideRange: error instanceof NarrationDurationError});
     process.exitCode = 1;
   } finally {
     finished = true;

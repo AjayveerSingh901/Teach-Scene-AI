@@ -23,13 +23,14 @@ The first implementation covers **Idea → Storyboard → Video & Share** throug
 5. Reopening the project returns saved draft fields, storyboard and video pointers, and the recent jobs needed to resume. The browser can resume by ID without resending approval.
 6. Video & Share lets the creator preview muted, correct on-screen captions, download the exact MP4, or select a supported destination and confirm a post. AI post-caption suggestions are optional.
 
-## 3. Projects and Autosave
+## 3. Projects and Manual Saving
 
 | Method and route | Request | Response |
 | --- | --- | --- |
 | `POST /projects` | JSON with optional title, input, notes and formatSourceStoryboardVersionId. Requires an idempotency key. | **201** with the project. A blank project can be saved and opened immediately. |
-| `GET /projects?limit=20&cursor=…` | Optional limit from 1 to 50 and an opaque continuation cursor. | **200** with items and nextCursor, which is null at the end. Sort by updatedAt descending with ID as a tiebreaker. Summaries include id, title, updatedAt, latestReadyVideoVersionId and recentJobStatus. |
+| `GET /projects?limit=20&cursor=…` | Optional limit from 1 to 50 and an opaque continuation cursor. | **200** with items and nextCursor, which is null at the end. Sort by updatedAt descending with ID as a tiebreaker. Summaries include id, title, updatedAt, latestReadyVideoVersionId, recentJobStatus and hasCurrentStoryboard. The boolean is true when the storyboard head uses the current draft revision. |
 | `GET /projects/{projectId}` | No body. | **200** with the full project. Include recent project jobs and each job's status, including failed jobs that need attention. |
+| `DELETE /projects/{projectId}` | Same-origin request from the project owner. No body. | **204** on deletion or repeat by the owner. **404** for missing or foreign projects. **409 PROJECT_BUSY** while a storyboard or render is queued or running. Deletion hides the project and related resources and retains the local files. |
 | `PATCH /projects/{projectId}/draft` | baseDraftRevision and at least one of title, input, notes or formatSourceStoryboardVersionId. | **200** with the updated project, or **409 DRAFT_REVISION_CONFLICT** with the latest draft revision and project URL. |
 
 **Create a circuit project**
@@ -53,6 +54,7 @@ The first implementation covers **Idea → Storyboard → Video & Share** throug
   "notes": "",
   "format": null,
   "currentStoryboardVersionId": null,
+  "hasCurrentStoryboard": false,
   "latestReadyVideoVersionId": null,
   "earlierStoryboardVersionIds": [],
   "recentJobs": [],
@@ -297,7 +299,7 @@ Only allow edits and cancellation while submission can still be stopped atomical
 
 ## 9. Acceptance and Database Handoff
 
-- Create a project, autosave an edit, refresh the browser, and recover exactly the acknowledged draft. Simulate simultaneous saves and confirm the older write returns a conflict.
+- Create a project, save an edit manually, refresh the browser, and recover exactly the acknowledged draft. Simulate simultaneous saves and confirm the older write returns a conflict.
 - Generate and revise the storyboard, including a provider failure and a result that completes after a newer draft was saved. Ensure the prior draft remains accessible.
 - Approve twice, interrupt a worker, and resume by the same job ID. Confirm the render remains bound to the selected storyboard and settings.
 - Verify preview seeking and download of the same MP4. Correct one caption and confirm the original remains accessible by ID.

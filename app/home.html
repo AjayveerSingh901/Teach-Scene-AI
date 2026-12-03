@@ -44,6 +44,11 @@
 <!--signed-out-only-->
 <a class="inline-flex items-center justify-center h-10 px-5 rounded-lg bg-[#6D36C4] text-white text-sm font-medium hover:bg-[#5b2cb0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BC8DF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#120D1A] shadow-sm transition header-create" href="/sign-up">Create an explainer</a>
 <!--/signed-out-only-->
+<!--signed-in-only-->
+<form class="home-sign-out" method="post" action="/sign-out?next=%2F">
+  <button type="submit">Sign out</button>
+</form>
+<!--/signed-in-only-->
 </nav>
 </div>
 </header>
@@ -569,6 +574,11 @@
 <a class="text-xs text-[#C0B8CC] hover:text-[#F6F2FB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BC8DF8] rounded" href="#examples">Examples</a>
 <a class="text-xs text-[#C0B8CC] hover:text-[#F6F2FB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BC8DF8] rounded" href="#faq">FAQ</a>
 <a class="text-xs text-[#C0B8CC] hover:text-[#F6F2FB] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#BC8DF8] rounded" href="/sign-in">Sign in</a>
+<!--signed-in-only-->
+<form class="home-sign-out" method="post" action="/sign-out?next=%2F">
+  <button type="submit">Sign out</button>
+</form>
+<!--/signed-in-only-->
 </nav>
 <p class="text-xs text-[#757686]">
         © TeachScene AI. All rights reserved.

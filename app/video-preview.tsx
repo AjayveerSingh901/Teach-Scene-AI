@@ -87,17 +87,24 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
       </div>}
       {!loading && !error && !version && <p>No verified videos are available yet.</p>}
       {version && (
-        <div className="panel video-layout">
-          <div className="video-screen">
+        <div className="video-layout">
+          <div className="panel video-canvas">
+            <div className="video-canvas-heading"><h2>Preview canvas</h2><span className="badge">9:16 · Vertical</span></div>
+            <div className="video-screen">
             <video key={`${version.id}:${playerRetry}`} aria-label="Finished explainer"
               controls playsInline preload="metadata" muted={muted} src={version.streamUrl}
               onError={() => setPlayerErrorId(version.id)}
               onVolumeChange={event => onMuteChange(event.currentTarget.muted)}>
               Your browser does not support MP4 playback.
             </video>
+            </div>
+            <label className="preview-mute">
+              <input type="checkbox" checked={muted} onChange={event => onMuteChange(event.target.checked)} />
+              Preview muted
+            </label>
           </div>
-          <div className="video-options">
-            <h2>Verified video</h2>
+          <div className="panel video-options">
+            <div className="video-canvas-heading"><h2>Verified video</h2><span className="badge">Ready</span></div>
             <label className="video-version">
               Video version
               <select value={version.id} onChange={event => {
@@ -114,11 +121,13 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
             {cursor && <button type="button" className="button" disabled={loadingMore || loading} onClick={() => void loadEarlier()}>
               {loadingMore ? "Loading…" : "Load earlier versions"}
             </button>}
-            <p className="context">{duration(version.durationMs)} · {version.width} × {version.height} · {version.fps} fps</p>
-            <label className="preview-mute">
-              <input type="checkbox" checked={muted} onChange={event => onMuteChange(event.target.checked)} />
-              Preview muted
-            </label>
+            <dl className="video-specs">
+              <div><dt>Duration</dt><dd>{duration(version.durationMs)}</dd></div>
+              <div><dt>Format</dt><dd>Vertical MP4</dd></div>
+              <div><dt>Resolution</dt><dd>{version.width} × {version.height}</dd></div>
+              <div><dt>Frame rate</dt><dd>{version.fps} fps</dd></div>
+              <div><dt>File size</dt><dd>{new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(version.bytes / 1e6)} MB</dd></div>
+            </dl>
             {playerErrorId === version.id && (
               <div className="video-player-error">
                 <p className="notice" role="alert">This video couldn’t be played. Try loading the preview again.</p>

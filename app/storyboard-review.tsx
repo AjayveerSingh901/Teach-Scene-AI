@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Project } from "./project-types.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
-import { sampleRevisionInstruction, type Storyboard, type StoryboardJob } from "./storyboard-types.js";
+import { checkStoryboardRender } from "./storyboard-render.js";
+import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
 
-export function useStoryboard(projectUrl: string, project: Project) {
+export function useStoryboard(projectUrl: string, project: Project, resumeStoryboardId?: string) {
   const [job, setJob] = useState(() => project.recentJobs[0] ?? null);
   const [earlierIds, setEarlierIds] = useState(project.earlierStoryboardVersionIds);
   const [currentId, setCurrentId] = useState(project.currentStoryboardVersionId);
-  const [selectedId, setSelectedId] = useState(project.currentStoryboardVersionId);
-  const [reviewing, setReviewing] = useState(Boolean(project.currentStoryboardVersionId));
+  const [selectedId, setSelectedId] = useState(resumeStoryboardId ?? project.currentStoryboardVersionId);
+  const renderStatus = project.recentRenderJob?.status;
+  const [reviewing, setReviewing] = useState(Boolean(resumeStoryboardId) || project.hasCurrentStoryboard || renderStatus === "failed");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
   const request = useRef<{ action: string; body: string; key: string } | null>(null);
@@ -98,9 +100,9 @@ function seconds(ms: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function StoryboardReview({ id, currentId, currentRevision, busy, sample, onBack, onReview, onRevise,
+export function StoryboardReview({ id, currentId, currentRevision, busy, onBack, onReview, onRevise,
   approving, approvedStoryboardId, onApprove, renderProgress }: {
-  id: string; currentId: string | null; currentRevision: number; busy: boolean; sample: boolean;
+  id: string; currentId: string | null; currentRevision: number; busy: boolean;
   onBack: () => void; onReview: (id: string) => void;
   onRevise: (id: string, instruction: string, targetSceneId?: string) => void;
   approving: boolean; approvedStoryboardId?: string; onApprove: (id: string) => void; renderProgress: ReactNode;
@@ -123,6 +125,8 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, sample,
     return () => controller.abort();
   }, [id, attempt]);
 
+  const renderFailure = board && checkStoryboardRender(board).failure;
+
   return (
     <section className="storyboard-review">
       <div className="dashboard-heading">
@@ -139,14 +143,11 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, sample,
           <p className="description">Estimated duration {seconds(board.estimatedDurationMs)} · {board.scenes.length} scenes</p>
           {board.sourceDraftRevision !== currentRevision &&
             <p className="notice">This storyboard uses an earlier version of the idea.</p>}
-          {board.scenes.some(scene => scene.visual.type !== "circuit" || !scene.visual.parameters.mode) &&
-            <p className="context">Video rendering currently supports the circuit example and its narration revisions.</p>}
+          {renderFailure && <p className="context">{renderFailure.message}</p>}
           {board.id === currentId && board.sourceDraftRevision === currentRevision && (
             <div className="form-actions storyboard-history">
               <button className="button primary"
-                disabled={busy || approving || approvedStoryboardId === board.id ||
-                  board.scenes.some(scene => scene.reviewFlags.some(flag => flag.blocking) ||
-                    scene.visual.type !== "circuit" || !scene.visual.parameters.mode)}
+                disabled={busy || approving || approvedStoryboardId === board.id || Boolean(renderFailure)}
                 onClick={() => onApprove(board.id)}>
                 {approvedStoryboardId === board.id ? "Video approved" : "Generate video"}
               </button>
@@ -178,15 +179,8 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, sample,
                 What should change?
                 <textarea value={instruction} rows={3} maxLength={4000}
                   onChange={event => setInstruction(event.target.value)}
-                  placeholder="For example, make the opening easier for a beginner." />
+                  placeholder="Describe the change you want." />
               </label>
-              {sample && <div className="sample-idea">
-                <p className="context">Offline mode offers one example revision.</p>
-                <button type="button" className="button" onClick={() => {
-                  setScope(board.scenes[0].id);
-                  setInstruction(sampleRevisionInstruction);
-                }}>Use sample revision</button>
-              </div>}
               <div className="form-actions">
                 <button type="submit" className="button primary" disabled={!instruction.trim() || busy}>
                   {busy ? "Revising…" : "Create revision"}
@@ -207,6 +201,7 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, sample,
                 <dl>
                   <dt>Narration</dt><dd>{scene.narration}</dd>
                   <dt>Planned motion</dt><dd>{scene.visual.parameters.description}</dd>
+                  {scene.visual.parameters.labels && <><dt>Visual labels</dt><dd>{scene.visual.parameters.labels.join(" → ")}</dd></>}
                   {scene.cues.map(cue => <div key={cue.id}><dt>Motion cue</dt><dd>“{cue.phrase}”</dd></div>)}
                 </dl>
                 {scene.reviewFlags.map(flag =>

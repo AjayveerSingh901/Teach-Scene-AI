@@ -1,3 +1,13 @@
+import {setTimeout as wait} from 'node:timers/promises';
+
+export class ProviderHttpError extends Error {
+  constructor(host, status, invalidGeminiKey = false) {
+    super(host + ' returned HTTP ' + status + '.');
+    this.status = status;
+    this.invalidGeminiKey = invalidGeminiKey;
+  }
+}
+
 export async function request(url, keyHeader, key, body, signal) {
   const response = await fetch(url, {
     method: 'POST',
@@ -5,21 +15,38 @@ export async function request(url, keyHeader, key, body, signal) {
     body: JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
   });
-  if (!response.ok) throw new Error(new URL(url).hostname + ' returned HTTP ' + response.status + '.');
+  if (!response.ok) {
+    const host = new URL(url).hostname;
+    let invalidGeminiKey = false;
+    if (host === 'generativelanguage.googleapis.com' && response.status === 400) {
+      const body = await response.json().catch(() => null);
+      const {details, message} = body?.error ?? {};
+      invalidGeminiKey = (Array.isArray(details) && details.some((detail) => detail?.reason === 'API_KEY_INVALID')) ||
+        (typeof message === 'string' && /^API key (?:not valid|expired|not found)\b/i.test(message));
+    }
+    throw new ProviderHttpError(host, response.status, invalidGeminiKey);
+  }
   return response.json();
 }
 
 export async function gemini(config, prompt, schema, signal) {
-  const result = await request(
-    'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(config.model) + ':generateContent',
-    'x-goog-api-key', config.geminiKey,
-    {
-      contents: [{role: 'user', parts: [{text: prompt}]}],
-      generationConfig: {responseMimeType: 'application/json', responseJsonSchema: schema},
-    },
-    signal,
-  );
-  const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? '').join('');
-  if (!text) throw new Error('Gemini did not return a storyboard. Check the model configuration.');
-  return JSON.parse(text);
+  const deadline = AbortSignal.timeout(60_000);
+  const jobSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const modelUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(config.model) + ':generateContent';
+  const payload = {
+    contents: [{role: 'user', parts: [{text: prompt}]}],
+    generationConfig: {responseMimeType: 'application/json', responseJsonSchema: schema},
+  };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await request(modelUrl, 'x-goog-api-key', config.geminiKey, payload, jobSignal);
+      const text = result.candidates?.[0]?.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? '').join('');
+      if (!text) throw new Error('Gemini did not return a storyboard. Check the model configuration.');
+      return JSON.parse(text);
+    } catch (error) {
+      if (!(error instanceof ProviderHttpError) || error.status !== 503 || attempt >= 2) throw error;
+      await wait(1_000 * 2 ** attempt, undefined, {signal: jobSignal});
+    }
+  }
 }

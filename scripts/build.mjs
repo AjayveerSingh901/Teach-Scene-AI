@@ -18,6 +18,7 @@ await Promise.all([
     entryPoints: ["app/studio.tsx", "app/studio.css"],
     outdir: "dist/assets",
     bundle: true,
+    external: ["/assets/*"],
     minify: true,
     target: "es2022",
     format: "esm",

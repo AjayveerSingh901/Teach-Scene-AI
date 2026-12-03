@@ -34,13 +34,13 @@ If the studio uses a custom `TEACHSCENE_DB_PATH`, use the same setting in the re
 
 ### Generate and revise a storyboard
 
-Open a project, select **Use circuit example**, wait until the idea is saved, then select **Create storyboard** to try the offline sample. Leave additional notes empty when using that sample. In the storyboard, choose **Use sample revision** and **Create revision** to try changing the opening sentence offline.
+Open a project and enter your topic, notes, or draft script. Select **Save idea**, then **Create storyboard**. To request a revision, describe what should change and select a scene or the whole storyboard.
 
-For your own topics, set `TEACHSCENE_STORYBOARD_MODE=live` and `GEMINI_API_KEY` in the ignored `.env` or process environment, then restart the studio. `GEMINI_MODEL` overrides the repo default. Live generation sends the selected saved idea and notes to Gemini and can use provider quota. Storyboard generation requires no speech credentials.
+New storyboards and revisions use Gemini. Set `GEMINI_API_KEY` in the ignored `.env` or process environment and restart the studio. The default is `gemini-flash-lite-latest`. Set `GEMINI_MODEL` to override it. Generation sends the selected saved idea to Gemini and can use provider quota.
 
-### Render the circuit storyboard
+### Preview and export
 
-From the current circuit storyboard, select **Generate video** to approve that version and follow render progress. The renderer uses the local Windows speech voice and Remotion. Keep the studio server running while it works. Verified output is saved under the local database directory in `media`. Set `TEACHSCENE_MEDIA_DIR` before startup to override the location.
+Previously verified MP4s are available in **Video & Share**. Export support for new Gemini-generated visuals is pending.
 
 The [project status](doc/PROJECT-STATUS.md) records feature progress and verification.
 

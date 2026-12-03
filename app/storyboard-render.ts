@@ -1,0 +1,53 @@
+import { MODES, validateStoryboard } from "../prototype/timeline.mjs";
+import type { StoryboardContent } from "./storyboard-types.js";
+
+const circuitMotion: Record<string, string> = {
+  open: "Highlight the gap in the switch. Leave the bulb dark.",
+  close: "Close the switch when the narrator says the cue. Light the bulb.",
+  battery: "Highlight the battery terminals and their positive and negative labels.",
+  flow: "Trace conventional current from the positive terminal around the loop.",
+  recap: "Open the switch again at the cue and turn off the bulb.",
+};
+
+export function checkStoryboardRender(board: StoryboardContent) {
+  if (board.scenes.some(scene => scene.reviewFlags.some(flag => flag.blocking))) {
+    return { failure: { code: "UNRESOLVED_REVIEW_FLAGS", message: "Resolve the storyboard review flags before generating a video." } };
+  }
+  if (board.scenes.every(scene => scene.visual.type === "process" || scene.visual.type === "diagram")) {
+    const input = {
+      title: board.title,
+      kind: "custom" as const,
+      scenes: board.scenes.map((scene, index) => ({
+        id: "scene_" + (index + 1), title: scene.title, narration: scene.narration,
+        visualType: scene.visual.type, labels: scene.visual.parameters.labels,
+        motion: scene.visual.parameters.description,
+        cue: scene.cues[0]?.phrase, cueAction: scene.cues[0]?.action,
+      })),
+    };
+    try {
+      validateStoryboard(input);
+      return { input };
+    } catch {
+      return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "Use three to eight diagram or process scenes with valid narration cues." } };
+    }
+  }
+  const scenes = board.scenes.map(scene => {
+    const { description, mode } = scene.visual.parameters;
+    return {
+      id: mode, mode, title: scene.title, narration: scene.narration,
+      cue: scene.cues[0]?.phrase,
+      supported: scene.visual.type === "circuit" && Boolean(mode && description === circuitMotion[mode]) &&
+        scene.cues.length === 1 && scene.cues[0].action === description,
+    };
+  });
+  if (scenes.length !== MODES.length || scenes.some((scene, i) => !scene.supported || scene.mode !== MODES[i])) {
+    return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "This storyboard uses visuals that can’t be exported yet. Request a revision using diagram or process scenes." } };
+  }
+  const input = { title: board.title, scenes: scenes.map(({ id, mode, title, narration, cue }) => ({ id, mode, title, narration, cue })) };
+  try {
+    validateStoryboard(input);
+  } catch {
+    return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "The storyboard has a motion cue that cannot be rendered." } };
+  }
+  return { input };
+}

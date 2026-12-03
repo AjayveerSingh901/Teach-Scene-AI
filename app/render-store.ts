@@ -3,8 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { MODES, validateStoryboard } from "../prototype/timeline.mjs";
-import { sampleMotion, StoryboardError } from "./storyboard-generator.js";
+import { checkStoryboardRender } from "./storyboard-render.js";
+import { StoryboardError } from "./storyboard-generator.js";
 import type { Storyboard } from "./storyboard-types.js";
 import type { RenderJob, RenderStage, VideoPage, VideoVersion } from "./render-types.js";
 
@@ -39,31 +39,12 @@ export const renderMigration = `
 `;
 
 function renderInput(board: Storyboard) {
-  const scenes = board.scenes.map(scene => {
-    const { description, mode } = scene.visual.parameters;
-    return {
-      id: mode, mode, title: scene.title, narration: scene.narration,
-      cue: scene.cues[0]?.phrase,
-      supported: scene.visual.type === "circuit" && Boolean(mode && description === sampleMotion[mode]) &&
-        scene.cues.length === 1 && scene.cues[0].action === description,
-    };
-  });
-  if (board.scenes.some(scene => scene.reviewFlags.some(flag => flag.blocking))) {
-    throw new StoryboardError("UNRESOLVED_REVIEW_FLAGS", "Resolve the storyboard review flags before generating a video.");
-  }
-  if (scenes.length !== MODES.length || scenes.some((scene, i) => !scene.supported || scene.mode !== MODES[i])) {
-    throw new StoryboardError("UNSUPPORTED_RENDER_STORYBOARD", "The current renderer supports the circuit example and its narration revisions.");
-  }
-  const input = { title: board.title, scenes: scenes.map(({ id, mode, title, narration, cue }) => ({ id, mode, title, narration, cue })) };
-  try {
-    validateStoryboard(input);
-  } catch {
-    throw new StoryboardError("UNSUPPORTED_RENDER_STORYBOARD", "The storyboard has a motion cue that cannot be rendered.");
-  }
-  return input;
+  const result = checkStoryboardRender(board);
+  if (result.failure) throw new StoryboardError(result.failure.code, result.failure.message);
+  return result.input;
 }
 
-type Report = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; ready?: {
+type Report = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; durationOutsideRange?: boolean; ready?: {
   durationMs: number; width: number; height: number; fps: number; bytes: number; sha256: string;
 }};
 
@@ -86,7 +67,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     JOIN render_jobs r ON r.id = v.render_job_id WHERE r.project_id = ? AND v.id = ?`);
   const videosForProject = db.prepare(videoQuery +
     " WHERE r.project_id = ? AND (? IS NULL OR r.rowid < ?) ORDER BY r.rowid DESC LIMIT ?");
-  const project = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ?");
+  const project = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ? AND deleted_at_ms IS NULL");
   const insert = db.prepare(`INSERT INTO render_jobs (id,project_id,storyboard_id,status,stage,approved_at_ms)
     VALUES (?,?,?,'queued','queued',?)`);
   const keyed = db.prepare(`SELECT request_hash,response_json,location FROM idempotency_records
@@ -205,10 +186,12 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const key = `${id}/${token}`;
       const directory = join(mediaRoot, key);
 
-      function fail() {
+      function fail(durationOutsideRange = false) {
         if (stopped) return;
-        failed.run(JSON.stringify({ code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available.",
-          retryable: false }), id, token);
+        const failure = durationOutsideRange
+          ? { code: "NARRATION_DURATION_OUT_OF_RANGE", message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again." }
+          : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
+        failed.run(JSON.stringify({ ...failure, retryable: false }), id, token);
       }
 
       try {
@@ -228,7 +211,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         child.on("message", (message: Report) => {
           if (stopped) return;
           try {
-            if (message.failed) { fail(); return; }
+            if (message.failed) { fail(message.durationOutsideRange); return; }
             if (message.stage) progress.run(message.stage, message.progressPercent ?? null, id, token);
             if (!message.ready) return;
             const info = message.ready;
