@@ -6,13 +6,13 @@ import type { Cursor, openProjects } from "./projects.js";
 
 const maxBodyBytes = 256 * 1024;
 
-class RequestError extends Error {
+export class RequestError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: object) {
     super(message);
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -65,7 +65,7 @@ function normalizePatch(value: unknown): { revision: number; edits: Partial<Proj
   return { revision: baseDraftRevision, edits };
 }
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+export async function readJson(request: IncomingMessage): Promise<unknown> {
   if (request.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
     request.resume();
     throw new RequestError(415, "JSON_CONTENT_TYPE_REQUIRED", "Send an application/json request.");
@@ -110,6 +110,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     const deleteRequest = Boolean(singleProject && request.method === "DELETE");
     const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
     const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs)$/.exec(url.pathname);
+    const renderRetry = /^\/api\/v1\/jobs\/([^/]+)\/retry$/.exec(url.pathname);
     const storyboardResource = /^\/api\/v1\/(jobs|storyboards)\/([^/]+)$/.exec(url.pathname);
     const head = request.method === "HEAD";
     const read = request.method === "GET" || head;
@@ -120,7 +121,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
 
     try {
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
-          (storyboardPost && request.method === "POST") || deleteRequest) {
+          ((storyboardPost || renderRetry) && request.method === "POST") || deleteRequest) {
         if (request.headers.origin !== `http://${host}`) {
           request.resume();
           throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
@@ -158,6 +159,22 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         if (typeof key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(key)) {
           request.resume();
           throw new RequestError(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
+        }
+        if (renderRetry) {
+          const jobId = renderRetry[1];
+          const job = projectIdPattern.test(jobId) ? store.renders.get(jobId) : undefined;
+          if (!job || !store.owns(job.projectId, accountId)) {
+            request.resume();
+            throw new RequestError(404, "JOB_NOT_FOUND", "This render could not be found.");
+          }
+          const body = await readJson(request);
+          if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.expectedAttempt !== "number" ||
+              !Number.isSafeInteger(body.expectedAttempt) || body.expectedAttempt < 1) {
+            throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the failed render attempt number.");
+          }
+          const result = store.renders.retry(jobId, body.expectedAttempt, key);
+          response.setHeader("Location", result.location);
+          return write(202, result.json);
         }
         if (storyboardPost) {
           const id = storyboardPost[1];
@@ -209,9 +226,9 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         return write(result.status, result.json);
       }
 
-      if (!read || draftMatch || storyboardPost) {
+      if (!read || draftMatch || storyboardPost || renderRetry) {
         request.resume();
-        response.setHeader("Allow", draftMatch ? "PATCH" : storyboardPost ? "POST" : collection ? "GET, HEAD, POST" :
+        response.setHeader("Allow", draftMatch ? "PATCH" : (storyboardPost || renderRetry) ? "POST" : collection ? "GET, HEAD, POST" :
           singleProject ? "GET, HEAD, DELETE" : "GET, HEAD");
         throw new RequestError(405, "METHOD_NOT_ALLOWED", "This method is not available for this route.");
       }
@@ -239,8 +256,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     } catch (error) {
       if (request.aborted || response.destroyed) return;
       if (error instanceof StoryboardError) {
-        const status = (error.code === "PROJECT_NOT_FOUND" || error.code === "VERSION_NOT_FOUND") ? 404 : error.code === "STORYBOARD_UNAVAILABLE" ? 503 :
-          error.code.endsWith("CONFLICT") || error.code === "IDEMPOTENCY_KEY_REUSED" ? 409 : 422;
+        const status = (error.code === "PROJECT_NOT_FOUND" || error.code === "VERSION_NOT_FOUND" || error.code === "JOB_NOT_FOUND") ? 404 : error.code === "STORYBOARD_UNAVAILABLE" ? 503 :
+          error.code.endsWith("CONFLICT") || error.code === "IDEMPOTENCY_KEY_REUSED" || error.code === "JOB_NOT_RETRYABLE" ? 409 : 422;
         error = new RequestError(status, error.code, error.message);
       }
       if (!(error instanceof RequestError)) {

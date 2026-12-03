@@ -5,6 +5,27 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { openProjects } from "./projects.js";
 import { projectIdPattern } from "./project-types.js";
+import { isRecord, readJson, RequestError } from "./project-routes.js";
+import { CAPTION_TEXT_LIMIT, type CaptionEdit, type CaptionSegment } from "./render-types.js";
+import { StoryboardError } from "./storyboard-generator.js";
+import { captionSegments, readCaptionSource } from "../prototype/caption-edit.mjs";
+
+function captionEdits(value: unknown): CaptionEdit[] {
+  const error = () => new RequestError(422, "INVALID_CAPTION_EDIT",
+    "Provide unique caption segments with text of up to " + CAPTION_TEXT_LIMIT + " characters each.");
+  if (!isRecord(value) || Object.keys(value).length !== 1 || !Array.isArray(value.edits) ||
+      !value.edits.length || value.edits.length > 500) throw error();
+  const seen = new Set<string>();
+  return value.edits.map(edit => {
+    if (!isRecord(edit) || Object.keys(edit).length !== 2 || typeof edit.segmentId !== "string" ||
+        !/^cap_[1-9]\d*_[1-9]\d*$/.test(edit.segmentId) || edit.segmentId.length > 24 || seen.has(edit.segmentId) ||
+        typeof edit.text !== "string") throw error();
+    const text = edit.text.trim().replace(/\s+/gu, " ");
+    if (!text || [...text].length > CAPTION_TEXT_LIMIT || /[\u0000-\u001f\u007f]/u.test(text)) throw error();
+    seen.add(edit.segmentId);
+    return { segmentId: edit.segmentId, text };
+  }).sort((a, b) => a.segmentId.localeCompare(b.segmentId));
+}
 
 type ByteRange = { start: number; end: number };
 
@@ -73,12 +94,17 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
       code, message, retryable: false, requestId: response.getHeader("X-Request-Id"),
     } });
     const list = /^\/api\/v1\/projects\/([^/]+)\/videos$/.exec(url.pathname);
-    const detail = /^\/api\/v1\/videos\/([^/]+)(?:\/(stream|download))?$/.exec(url.pathname);
+    const detail = /^\/api\/v1\/videos\/([^/]+)(?:\/(stream|download|captions|caption-revisions))?$/.exec(url.pathname);
     if (!list && !detail) return reject(404, "NOT_FOUND", "This video route does not exist.");
-    if (request.method !== "GET" && !head) {
+    const revising = detail?.[2] === "caption-revisions";
+    if (revising ? request.method !== "POST" : request.method !== "GET" && !head) {
       request.resume();
-      response.setHeader("Allow", "GET, HEAD");
-      return reject(405, "METHOD_NOT_ALLOWED", "Use GET or HEAD for this route.");
+      response.setHeader("Allow", revising ? "POST" : "GET, HEAD");
+      return reject(405, "METHOD_NOT_ALLOWED", "This method is not available for this video route.");
+    }
+    if (revising && request.headers.origin !== url.origin) {
+      request.resume();
+      return reject(403, "LOCAL_ORIGIN_REQUIRED", "Edit captions from the local studio.");
     }
 
     let file: FileHandle | undefined;
@@ -101,8 +127,46 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
 
       const [, id, action] = detail!;
       const entry = projectIdPattern.test(id) ? renders.getVideo(id) : undefined;
-      if (!entry || !store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+      if (!entry || !store.owns(entry.video.projectId, accountId)) {
+        request.resume();
+        return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+      }
       if (!action) return send(200, entry.video);
+      if (action === "captions" || revising) {
+        let edits: CaptionEdit[] | undefined;
+        let key: string | undefined;
+        if (revising) {
+          const header = request.headers["idempotency-key"];
+          if (typeof header !== "string" || !/^[!-~]{1,128}$/.test(header)) {
+            request.resume();
+            return reject(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
+          }
+          key = header;
+          edits = captionEdits(await readJson(request));
+          const replay = renders.captionReplay(id, edits, key);
+          if (replay) {
+            response.writeHead(202, { "Content-Type": "application/json; charset=utf-8", Location: replay.location });
+            return response.end(replay.json);
+          }
+        }
+        let source;
+        try {
+          file = await openVerifiedVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
+          source = await readCaptionSource(renders.mediaRoot, entry.fileKey);
+        } catch {
+          return reject(409, "CAPTION_SOURCE_UNAVAILABLE", "The saved video or its caption timing is unavailable.");
+        }
+        const segments: CaptionSegment[] = captionSegments(source.timeline);
+        if (!edits || !key) return send(200, { segments });
+        const original = new Map(segments.map(segment => [segment.id, segment.text]));
+        if (edits.some(edit => !original.has(edit.segmentId)) ||
+            edits.every(edit => original.get(edit.segmentId) === edit.text)) {
+          return reject(422, "INVALID_CAPTION_EDIT", "Change the text of at least one caption from this video.");
+        }
+        const result = renders.enqueueCaption(id, edits, source.hash, key);
+        response.writeHead(202, { "Content-Type": "application/json; charset=utf-8", Location: result.location });
+        return response.end(result.json);
+      }
 
       try {
         file = await openVerifiedVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
@@ -132,9 +196,12 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
       });
       if (head) response.end();
       else await pipeline(file.createReadStream({ start, end, autoClose: false }), response);
-    } catch {
+    } catch (error) {
       if (response.headersSent || response.destroyed) response.destroy();
-      else reject(500, "VIDEO_REQUEST_FAILED", "The studio could not open the video.");
+      else if (error instanceof RequestError) reject(error.status, error.code, error.message);
+      else if (error instanceof StoryboardError) {
+        reject(error.code === "VERSION_NOT_FOUND" ? 404 : 409, error.code, error.message);
+      } else reject(500, "VIDEO_REQUEST_FAILED", "The studio could not open the video.");
     } finally {
       await file?.close().catch(() => undefined);
     }

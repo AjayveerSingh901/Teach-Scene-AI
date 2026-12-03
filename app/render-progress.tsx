@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, readApi } from "./studio-api.js";
+import { ApiError, errorMessage, readApi } from "./studio-api.js";
+import type { Project } from "./project-types.js";
 import type { RenderJob, RenderStage } from "./render-types.js";
 
 const steps = [
@@ -15,7 +16,7 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
   const [job, setJob] = useState(initialJob);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
-  const request = useRef<{ id: string; key: string } | null>(null);
+  const request = useRef<{ url: string; body: string; key: string } | null>(null);
   const submittingNow = useRef(false);
   const active = job?.status === "queued" || job?.status === "running";
   const jobId = active ? job.id : null;
@@ -43,44 +44,63 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [jobId]);
 
-  async function approve(id: string) {
+  async function submit(url: string, body: string) {
     if (submittingNow.current || active) return;
     submittingNow.current = true;
     setSubmitting(true);
     setNotice("");
-    if (request.current?.id !== id) request.current = { id, key: crypto.randomUUID() };
+    if (request.current?.url !== url || request.current.body !== body) request.current = { url, body, key: crypto.randomUUID() };
     try {
-      setJob(await readApi<RenderJob>(`${projectUrl}/render-jobs`, {
+      setJob(await readApi<RenderJob>(url, {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": request.current.key },
-        body: JSON.stringify({ storyboardVersionId: id }), signal: AbortSignal.timeout(8000),
+        body, signal: AbortSignal.timeout(8000),
       }));
       request.current = null;
     } catch (error) {
       setNotice(errorMessage(error));
+      if (error instanceof ApiError && error.code === "JOB_NOT_RETRYABLE") {
+        request.current = null;
+        try {
+          const latest = await readApi<Project>(projectUrl, { signal: AbortSignal.timeout(8000) });
+          setJob(latest.recentRenderJob);
+        } catch {
+          // Keep the original conflict message if refreshing the project fails.
+        }
+      }
     } finally {
       submittingNow.current = false;
       setSubmitting(false);
     }
   }
-  return { job, active, submitting, notice, approve };
+  return { job, active, submitting, notice,
+    track: (next: RenderJob) => { setNotice(""); setJob(next); },
+    approve: (storyboardVersionId: string) => submit(projectUrl + "/render-jobs", JSON.stringify({ storyboardVersionId })),
+    retry: () => {
+      if (job?.status !== "failed" || !job.failure?.retryable) return;
+      return submit("/api/v1/jobs/" + job.id + "/retry", JSON.stringify({ expectedAttempt: job.attempt }));
+    },
+  };
 }
 
 export function RenderProgress({ job, notice }: { job: RenderJob | null; notice: string }) {
   if (!job && !notice) return null;
-  const currentStep = steps.findIndex(([stage]) => stage === job?.stage);
-  const headline = job?.status === "failed" ? "Render failed" : job && stageLabel[job.stage];
+  const captionRender = job?.type === "caption_render";
+  const visibleSteps = captionRender ? steps.filter(([stage]) => stage !== "narrating") : steps;
+  const currentStep = visibleSteps.findIndex(([stage]) => stage === job?.stage);
+  const headline = job?.status === "failed" ? "Render failed" : captionRender && job.stage === "timing" ? "Preparing saved caption timing" : job && stageLabel[job.stage];
   return (
     <section className="panel render-progress" aria-label="Video generation">
       {headline && <h2 role="status">{headline}</h2>}
+      {job && job.attempt > 1 && <p className="context">Attempt {job.attempt}</p>}
       {notice && <p className="notice" role="alert">{notice}</p>}
       {job?.failure && <p className="notice" role="alert">{job.failure.message}</p>}
       {job?.status === "succeeded" ? <p className="description">The finished MP4 was verified and saved locally.</p> : job && (
         <>
         <h3>Processing pipeline</h3>
         <ol className="render-steps">
-          {steps.map(([stage, label], index) => (
+          {visibleSteps.map(([stage, label], index) => (
             <li key={stage} aria-current={index === currentStep ? "step" : undefined}>
-              <span>{label}</span>
+              <span>{captionRender && stage === "timing" ? "Preparing saved caption timing" : label}</span>
               <span className="context">{index < currentStep ? "Complete" : index === currentStep ?
                 job.status === "failed" ? "Stopped" : job.status === "queued" ? "Waiting" : "In progress" : "Waiting"}</span>
             </li>
@@ -97,10 +117,50 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
   );
 }
 
-export function RenderScreen({ title, job, notice, hasVideo, onBack, onPreview }: {
-  title: string; job: RenderJob; notice: string; hasVideo: boolean; onBack: () => void; onPreview: () => void;
+export function RenderScreen({ title, job, notice, videoId, retrying, canReviseStoryboard, onBack, onPreview, onRetry, onRevise }: {
+  title: string; job: RenderJob; notice: string; videoId: string | null; retrying: boolean; canReviseStoryboard: boolean;
+  onBack: () => void; onPreview: () => void; onRetry: () => void; onRevise: () => void;
 }) {
   const failed = job.status === "failed";
+  if (failed) return (
+    <section className="video-preview render-recovery">
+      <div className="dashboard-heading">
+        <div><p className="context">Video &amp; Share</p><h1>Render recovery</h1><p className="description">{title}</p></div>
+        <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
+      </div>
+      <div className="render-layout">
+        <div className="recovery-stack">
+          <section className="panel recovery-state" aria-labelledby="recovery-title">
+            <p className="context">Attempt {job.attempt}</p>
+            <h2 id="recovery-title">{job.failure?.code === "RENDER_INTERRUPTED" ? "Rendering was interrupted" : "Render failed"}</h2>
+            <p className="description" role="status">{job.failure?.message ?? "The approved storyboard is still saved."}</p>
+            <p className="context">Stopped at {stageLabel[job.stage].toLowerCase()}</p>
+            {notice && <p className="notice" role="alert">{notice}</p>}
+            {job.failure?.retryable ? <>
+              <button type="button" className="button primary" disabled={retrying} onClick={onRetry}>
+                {retrying ? "Queuing retry…" : "Retry render"}
+              </button>
+              <p className="description">{job.type === "caption_render" ? "Start again from the saved video and caption edits." : "Start again from the approved storyboard."}</p>
+            </> : <>
+              <button type="button" className="button primary" onClick={onRevise}>
+                {canReviseStoryboard ? "Revise storyboard" : "Edit idea"}
+              </button>
+              {!canReviseStoryboard && <p className="description">Create a storyboard from the saved idea before generating another video.</p>}
+            </>}
+          </section>
+        </div>
+        {videoId && <aside className="panel recovery-previous">
+          <p className="context">Ready</p>
+          <h2>Previous verified video</h2>
+          <p className="description">You can still play or download your last verified export.</p>
+          <div className="form-actions">
+            <button type="button" className="button" onClick={onPreview}>Open previous video</button>
+            <a className="button" href={"/api/v1/videos/" + videoId + "/download"} download>Download previous MP4</a>
+          </div>
+        </aside>}
+      </div>
+    </section>
+  );
   return (
     <section className="video-preview">
       <div className="dashboard-heading">
@@ -113,8 +173,8 @@ export function RenderScreen({ title, job, notice, hasVideo, onBack, onPreview }
       <div className="render-layout">
         <div>
           <RenderProgress job={job} notice={notice} />
-          {!failed && <p className="description">You can return to My videos while your video renders.</p>}
-          {hasVideo && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
+          <p className="description">You can return to My videos while your video renders.</p>
+          {videoId && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
         </div>
         <aside className="panel render-specs">
           <h2>Video export</h2>
@@ -123,7 +183,7 @@ export function RenderScreen({ title, job, notice, hasVideo, onBack, onPreview }
             <div><dt>Resolution</dt><dd>1080 × 1920</dd></div>
             <div><dt>Frame rate</dt><dd>30 fps</dd></div>
           </dl>
-          {!failed && <p className="description">Download becomes available after verification.</p>}
+          <p className="description">Download becomes available after verification.</p>
         </aside>
       </div>
     </section>

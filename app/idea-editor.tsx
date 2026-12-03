@@ -37,11 +37,12 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const renderFailed = render.job?.status === "failed";
   const renderStoryboardId = render.active || renderFailed ? render.job?.input.storyboardVersionId : undefined;
   const storyboard = useStoryboard(projectUrl, initialProject, render.active ? renderStoryboardId : undefined);
+  const revisableStoryboardId = storyboard.currentSourceRevision === saved.draftRevision ? storyboard.currentId : null;
   const completedVideoId = render.job?.result?.videoVersionId;
   const [latestVideoId, setLatestVideoId] = useState(initialProject.latestReadyVideoVersionId);
   const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && !render.active);
   const [previewMuted, setPreviewMuted] = useState(false);
-  const [showRender, setShowRender] = useState(render.active);
+  const [showRender, setShowRender] = useState(render.active || renderFailed);
   useEffect(() => {
     if (render.active) setShowRender(true);
   }, [render.active]);
@@ -151,6 +152,9 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
 
   const progress = <>
     <RenderProgress job={render.job} notice={render.notice} />
+    {(render.active || renderFailed) && <button type="button" className="button" onClick={() => setShowRender(true)}>
+      {render.active ? "View render progress" : "Open render recovery"}
+    </button>}
     {renderStoryboardId && (showVideo || !storyboard.reviewing || storyboard.selectedId !== renderStoryboardId) && (
       <div className="form-actions storyboard-history">
         <button type="button" className="button" onClick={() => {
@@ -164,7 +168,15 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
     <button className="button" onClick={() => setShowVideo(true)}>Video &amp; Share</button>
   );
   if (showRender && render.job && (render.active || renderFailed)) {
-    return <RenderScreen title={saved.title} job={render.job} notice={render.notice} hasVideo={Boolean(latestVideoId)}
+    return <RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={latestVideoId}
+      retrying={render.submitting} onRetry={() => void render.retry()}
+      canReviseStoryboard={Boolean(revisableStoryboardId)}
+      onRevise={() => {
+        setShowRender(false);
+        setShowVideo(false);
+        if (revisableStoryboardId) storyboard.review(revisableStoryboardId);
+        else storyboard.edit();
+      }}
       onBack={() => {
         setShowRender(false);
         setShowVideo(false);
@@ -178,6 +190,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   if (showVideo && latestVideoId) {
     return <VideoPreview projectUrl={projectUrl} latestId={latestVideoId}
       muted={previewMuted} onMuteChange={setPreviewMuted}
+      exportBusy={render.active || render.submitting} onCaptionExport={render.track}
       onBack={() => {
         setShowVideo(false);
         if (storyboard.currentId) storyboard.review(storyboard.currentId);
@@ -188,7 +201,6 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   if (storyboard.reviewing && storyboard.selectedId) {
     return <>
       {pendingNotice && <p className="notice" role="status">{pendingNotice}</p>}
-      {render.active && <button type="button" className="button" onClick={() => setShowRender(true)}>View render progress</button>}
       <StoryboardReview key={storyboard.selectedId} id={storyboard.selectedId}
         currentRevision={saved.draftRevision} currentId={storyboard.currentId}
         busy={storyboard.active || storyboard.submitting || dirty || saving}

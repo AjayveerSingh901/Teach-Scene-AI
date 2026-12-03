@@ -7,7 +7,9 @@ import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
 export function useStoryboard(projectUrl: string, project: Project, resumeStoryboardId?: string) {
   const [job, setJob] = useState(() => project.recentJobs[0] ?? null);
   const [earlierIds, setEarlierIds] = useState(project.earlierStoryboardVersionIds);
-  const [currentId, setCurrentId] = useState(project.currentStoryboardVersionId);
+  const [current, setCurrent] = useState({ id: project.currentStoryboardVersionId,
+    sourceDraftRevision: project.hasCurrentStoryboard ? project.draftRevision : null });
+  const currentId = current.id;
   const [selectedId, setSelectedId] = useState(resumeStoryboardId ?? project.currentStoryboardVersionId);
   const renderStatus = project.recentRenderJob?.status;
   const [reviewing, setReviewing] = useState(Boolean(resumeStoryboardId) || project.hasCurrentStoryboard || renderStatus === "failed");
@@ -37,7 +39,7 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
         setJob(next);
         if (next.result) {
           if (next.result.becameCurrent) {
-            setCurrentId(next.result.storyboardVersionId);
+            setCurrent({ id: next.result.storyboardVersionId, sourceDraftRevision: next.input.sourceDraftRevision });
             setSelectedId(next.result.storyboardVersionId);
             setReviewing(true);
           }
@@ -67,7 +69,9 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
       request.current = null;
       setJob(next);
       if (next.result) {
-        if (next.result.becameCurrent) setCurrentId(next.result.storyboardVersionId);
+        if (next.result.becameCurrent) {
+          setCurrent({ id: next.result.storyboardVersionId, sourceDraftRevision: next.input.sourceDraftRevision });
+        }
         setSelectedId(next.result.storyboardVersionId);
         setReviewing(true);
       }
@@ -88,7 +92,7 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
     setReviewing(true);
   }
 
-  return { job, active, earlierIds, currentId, selectedId, reviewing, submitting, notice, review,
+  return { job, active, earlierIds, currentId, currentSourceRevision: current.sourceDraftRevision, selectedId, reviewing, submitting, notice, review,
     create: (baseDraftRevision: number) => submit("storyboard-jobs", JSON.stringify({ baseDraftRevision, expectedStoryboardVersionId: currentId })),
     revise: (baseStoryboardVersionId: string, instruction: string, targetSceneId?: string) =>
       submit("storyboard-revisions", JSON.stringify({ baseStoryboardVersionId, instruction, targetSceneId })),

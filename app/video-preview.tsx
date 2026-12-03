@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { VideoPage, VideoVersion } from "./render-types.js";
+import { CaptionEditor } from "./caption-editor.js";
+import type { RenderJob, VideoPage, VideoVersion } from "./render-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -9,11 +10,13 @@ function duration(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, onMuteChange }: {
+export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, onMuteChange, exportBusy, onCaptionExport }: {
   projectUrl: string; latestId: string; onBack: () => void; progress: ReactNode;
   muted: boolean; onMuteChange: (muted: boolean) => void;
+  exportBusy: boolean; onCaptionExport: (job: RenderJob) => void;
 }) {
   const [page, setPage] = useState<VideoPage>({ items: [], nextCursor: null });
+  const [captionVideo, setCaptionVideo] = useState<VideoVersion | null>(null);
   const [manualVersion, setManualVersion] = useState<VideoVersion | null>(null);
   const request = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,6 +72,13 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
       if (!signal.aborted) setLoadingMore(false);
     }
   }
+
+  if (captionVideo) return <CaptionEditor key={captionVideo.id} version={captionVideo} muted={muted}
+    onMuteChange={onMuteChange} onClose={() => setCaptionVideo(null)}
+    onExport={job => {
+      setCaptionVideo(null);
+      onCaptionExport(job);
+    }} />;
 
   return (
     <section className="video-preview">
@@ -137,6 +147,7 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
                 }}>Retry playback</button>
               </div>
             )}
+            <button className="button" type="button" disabled={exportBusy} onClick={() => setCaptionVideo(version)}>Edit captions</button>
             <a className="button primary download-video" href={version.downloadUrl} download>Download MP4</a>
           </div>
         </div>

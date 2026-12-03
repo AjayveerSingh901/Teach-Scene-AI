@@ -1,10 +1,12 @@
 import React from 'react';
+import {CaptionCard} from './caption-video.jsx';
 import {AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame} from 'remotion';
 import {approvedMotion, highlightTargets} from './approved-motion.mjs';
 
 const violet = '#ceadff';
 const aqua = '#83e7e6';
-const plate = {background: '#201433', border: '2px solid #624b83', borderRadius: 38};
+const plateBorder = '#624b83';
+const plate = {background: '#201433', border: '2px solid ' + plateBorder, borderRadius: 38};
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
 const waterElements = [
@@ -63,18 +65,12 @@ function WaterCycle({stage, elapsed, motion}) {
   );
 }
 
-function TeachingGraphic({timeline, scene, index, elapsed}) {
-  const waterStages = /water cycle/i.test(timeline.title) ? [
-    /^evaporation\b/i, /^condensation\b/i, /^precipitation\b/i, /^collection\b/i,
-  ] : [];
-  const waterStage = waterStages.findIndex(stage => stage.test(scene.title));
-  const motion = approvedMotion(scene, elapsed);
+const waterStages = [/^evaporation\b/i, /^condensation\b/i, /^precipitation\b/i, /^collection\b/i];
+
+function TeachingGraphic({timeline, scene, index, elapsed, waterStage, motion, labelTargets}) {
   const emphasis = motion.progress;
   const visibleCue = scene.cue && scene.cue.toLowerCase() !== scene.title.toLowerCase() ? scene.cue : null;
   if (waterStage >= 0) return <WaterCycle stage={waterStage} elapsed={elapsed} motion={motion} />;
-  const labelTargets = highlightTargets(motion.targetText, (scene.labels ?? []).map((label, i) => [
-    label, ['first', 'second', 'third', 'fourth'][i] + ' label', 'label ' + (i + 1),
-  ]));
   if (scene.labels) return (
     <div style={{position: 'absolute', inset: '46px 68px', display: 'flex', flexDirection: 'column', justifyContent: 'center', ...motion.style}}>
       {scene.labels.map((label, i) => {
@@ -121,6 +117,12 @@ export function CustomExplainer({timeline}) {
   const scene = timeline.scenes[index];
   if (!scene) return null;
   const caption = scene.captions.find(item => frame >= item.startFrame && frame < item.endFrame);
+  const elapsed = frame - scene.cueFrame;
+  const motion = approvedMotion(scene, elapsed);
+  const waterStage = /water cycle/i.test(timeline.title) ? waterStages.findIndex(stage => stage.test(scene.title)) : -1;
+  const labelTargets = highlightTargets(motion.targetText, (scene.labels ?? []).map((label, i) => [
+    label, ['first', 'second', 'third', 'fourth'][i] + ' label', 'label ' + (i + 1),
+  ]));
   return (
     <AbsoluteFill style={{background: 'radial-gradient(ellipse at 65% 24%, #35204d, #140d21 65%)',
       color: '#f3ecfa', fontFamily: 'Arial, sans-serif'}}>
@@ -134,11 +136,19 @@ export function CustomExplainer({timeline}) {
         <h1 style={{fontSize: scene.title.length > 56 ? 52 : 76, lineHeight: 1.05, letterSpacing: -2, margin: '32px 0', overflowWrap: 'anywhere'}}>{scene.title}</h1>
       </div>
       <div style={{...plate, position: 'absolute', left: 68, right: 98, top: 518, height: 665, overflow: 'hidden'}}>
-        <TeachingGraphic timeline={timeline} scene={scene} index={index} elapsed={frame - scene.cueFrame} />
+        <TeachingGraphic timeline={timeline} scene={scene} index={index} elapsed={elapsed}
+          waterStage={waterStage} motion={motion} labelTargets={labelTargets} />
       </div>
-      {caption && <div style={{...plate, position: 'absolute', left: 70, right: 104, top: 1330,
-        padding: '28px 42px', minHeight: 120, display: 'grid', placeItems: 'center', textAlign: 'center',
-        fontSize: 49, fontWeight: 700, lineHeight: 1.17, overflowWrap: 'anywhere', background: '#110b1e'}}>{caption.text}</div>}
+      {waterStage >= 0 && scene.labels && <div style={{position: 'absolute', top: 1200, left: 68, right: 98,
+        display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6}}>
+        {scene.labels.map((label, i) => {
+          const highlighted = elapsed >= 0 && labelTargets.has(i);
+          return <div key={i} style={{...plate, borderRadius: 12, padding: '4px 10px', textAlign: 'center',
+            fontWeight: 700, fontSize: label.length > 24 ? 22 : 25, lineHeight: 1.1, overflowWrap: 'anywhere', borderColor: highlighted ? aqua : plateBorder,
+            color: highlighted ? aqua : '#f3ecfa'}}>{label}</div>;
+        })}
+      </div>}
+      {caption && <CaptionCard kind="custom" text={caption.text} />}
       <div style={{position: 'absolute', bottom: 172, left: 70, right: 102, background: '#483861', height: 7, borderRadius: 10}}>
         <div style={{width: (frame + 1) / timeline.durationInFrames * 100 + '%', height: '100%', background: violet, borderRadius: 10}} />
       </div>

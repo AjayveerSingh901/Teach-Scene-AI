@@ -17,8 +17,8 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 5 | Storyboard revisions | Verified with live Gemini | A whole-storyboard edit succeeded in the browser and the previous version remained available. |
 | 6 | Render approval and progress | Verified for circuit visuals | Approve a storyboard, track its render, and reopen the approved version with progress. |
 | 7 | Video preview and MP4 download | Verified | Play, seek, mute, and download the same verified version. |
-| 8 | Render recovery | Planned | Resume or retry an interrupted render and retain the last verified video. |
-| 9 | Caption-only edits | Planned | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
+| 8 | Render recovery | Verified locally | Reopen an interrupted render, retry the approved storyboard, and retain the last verified video. |
+| 9 | Caption-only edits | Verified locally | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
 | 10 | Planning and reusable formats | Planned | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
 | 11 | Sharing board and post drafts | Planned | Select an exact video, download it, and review and edit an optional AI-generated post caption when a compatible destination is available. |
 | 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
@@ -229,18 +229,67 @@ The approved account screens now support the local studio. Hosted authentication
 
 - An isolated browser run verified the My Videos dashboard and recent-project link, explicit Idea saving and two-tab conflict recovery, delete-dialog cancellation and focus return, and desktop and mobile homepage sign-out. The second account received **Project unavailable** with a working return link for the owner's project. An isolated API check confirmed soft deletion of a disposable draft and repeat deletion.
 - Simulated Gemini responses supplied a four-scene water-cycle storyboard and a scoped revision. The original stayed accessible. The real render resumed after reopening the project and produced a 90.283-second 1080 × 1920, 30 fps H.264/AAC MP4. Browser playback, mute, download, and reopening the same verified video passed. Decoded frames confirmed the revised cloud highlight after its narration cue. Type checking, the build, and all six tests passed.
-- The water-cycle export omits approved visual labels. The Evaporation storyboard and render timeline both contained **Sun** and **Water vapor**. The exported graphic displayed the sun and arrows without those labels. The water-cycle renderer exits before the generic label-rendering branch. This remains open.
+- This QA run found that the water-cycle export omitted approved visual labels such as **Sun** and **Water vapor**. The recovery milestone below restores those labels.
 
 ### Studio release sign-off on 3 December 2026
 
 - QA and code review passed per the project owner. This release includes the My Videos dashboard, manual Idea saving, Gemini storyboard generation and revision, and custom MP4 export with approved motion and cue-driven highlights.
 - The manual QA record above tracks the remaining water-cycle visual label display issue. Render recovery is the next feature milestone.
 
+### Render recovery
+
+- The local studio adapts the [Stitch Render Recovery screen](https://stitch.withgoogle.com/projects/2018989880669039532?screen=0162d65b2dcb44c187463612bc6ef106). Reopening a failed render shows the stopped stage, retry action, approved storyboard link, and preview or download for a previous verified video.
+- Retry starts from narration using the same approved storyboard and settings. SQLite migration 7 records each failed attempt when it is retried and requeues the job with a new attempt number. The API uses the expected attempt and an idempotency key to prevent duplicate retries. Duration errors direct the creator back to the storyboard.
+- Water-cycle exports now display the approved visual labels below the graphic, with named label highlights at the narration cue.
+- Verification: A copied SQLite version 6 workspace upgraded to version 7. A real render was interrupted by stopping the server, reopened as failed, and retried once. The second attempt produced a verified 97.984-second MP4. The previous download stayed byte-identical, and both exports remained available after restart. HTTP checks covered replay, stale retry, invalid input, cross-account access, and nonretryable duration failures. A decoded frame showed **Sun** and **Water vapor**. Type checking, the build, all six tests, and React recovery-screen state checks passed. The in-app browser did not start during the interactive check.
+
+### Render recovery review fixes
+
+- Replaying a render approval stored before migration 7 supplies attempt 1 and normalizes interrupted or failed renders to retryable. The original approval snapshot and idempotency key still identify the same job.
+- Duration recovery opens **Revise storyboard** when the current storyboard matches the saved idea. If the storyboard is stale or missing, **Edit idea** opens planning, where a new storyboard can be created. The approved storyboard for the failed render remains reviewable.
+- Type checking, the production build, and all six tests passed. An isolated SQLite migration verified legacy queued, interrupted, and duration-failure approval replays and preserved their snapshots after a retry. A component harness exercised the action with current, stale, and missing storyboards. Browser and MP4 checks were not rerun.
+
+### Manual render recovery QA on 3 December 2026
+
+- In a copy of the earlier QA workspace, the browser approved a revised water-cycle storyboard. Stopping the QA server during encoding and reopening the project showed **Render recovery**, the stopped stage, and the approved storyboard. The previous MP4 played and its download matched the stored hash during the retry. Replaying the same retry returned attempt 2 and a stale retry returned 409. SQLite archived attempt 1 once.
+- Attempt 2 produced one verified 90.283-second 1080 × 1920, 30 fps H.264/AAC export. Browser playback and switching between both verified versions passed. Decoded frames showed **Sun** and **Water vapor** beneath Evaporation before the cue and only **Sun** highlighted afterward, confirming the earlier label issue is fixed.
+- Duration-failure fixtures confirmed that **Revise storyboard** opens the current version, **View storyboard for this render** opens the approved version, and **Edit idea** opens the updated saved draft for a stale storyboard. The recovery screen showed no horizontal overflow at 390 pixels. The storyboard revision used a simulated Gemini response. Type checking, the production build, and all six tests passed.
+
+### Caption-only edits
+
+- **Edit captions** opens the [Stitch caption editor](https://stitch.withgoogle.com/projects/2018989880669039532?screen=e97bb097070b46619e37525aff0bec83) from the selected verified MP4. The video and timecoded segment list share a cue preview. Saving queues a separate export. Cancel discards local edits.
+- The worker preserves the saved frame timings and copies the base MP4 audio stream. The original export and caption timeline remain available. The revised version has its own video ID and a parent link. SQLite migration 8 preserves existing render and retry history.
+- Type checking, the build, and seven tests passed. The browser check loaded the original video, sought to the second caption, showed the edited text in the synced preview, enabled Save, and confirmed Cancel restored the original caption.
+
+- An isolated SQLite version 7 upgrade and real 97.984-second export passed. All 4,595 AAC packets matched their original data hashes, timestamps, and durations. The edited caption appeared in a decoded frame. Other caption text and timing matched exactly, the original download stayed byte-identical, and the new version reopened after restart. HTTP checks covered ownership, origin checks, duplicate and invalid edits, replay, and concurrent exports.
+
+### Caption export graphics review fix
+
+- Caption exports composite replacement text onto frames decoded from the selected base MP4. Only edited caption segments receive an overlay. The original caption card layout is retained for further edits, and the AAC track is copied from the same source file.
+- Type checking, the production build, and eight tests passed, including coverage for successive edits and preservation of original frame ranges.
+
+- A real 97.984-second export from an older MP4 preserved all 2,939 frames, the frame rate, video timing, and the payload and timestamps of all 4,595 AAC packets. Decoded samples confirmed the edited caption and retained graphics outside the caption area, with minor pixel differences from video encoding.
+
+### Manual caption export QA on 3 December 2026
+
+- In a disposable copy of the version 7 workspace, browser testing covered cue seek and edited text preview, blank and over-limit validation, Cancel, export progress after reopening, playback, and reopening the editor for both the source and revised versions. The editor fit the 390-pixel viewport. Both downloads matched their stored hashes. Request checks confirmed replay, the in-progress conflict, and account isolation.
+- The 90.283-second caption-only export preserved the display timestamps and durations of all 2,708 video frames, and the payload hashes, timestamps, and durations of all 4,234 AAC packets. Only the two edited caption texts changed in the saved timeline. The new MP4 links to the source version. Type checking, the build, and all eight tests passed.
+- Edited caption text is too small in the export. A punctuation-only correction reduced the text size, and an accepted 96-character caption rendered as a single line at 13 pixels in the 1080-pixel-wide video. The decoded frame shows unused space above and below the text inside the original caption card. The caption readability fix below resolves this finding.
+
+### Caption readability review fix
+
+- Edited text wraps inside the original caption card at the source font size. The renderer reduces the size only when the wrapped text exceeds the card height. Measurements use the fixed video canvas dimensions during renderer startup.
+- Encoded samples from the two reported edits passed. The punctuation correction matched the original glyph heights, and the 96-character correction wrapped onto three lines. Type checking, the production build, and all eight tests passed.
+
+### Render recovery and caption export release
+
+- This snapshot includes render recovery and retries, caption editing and versioned MP4 export, preservation of the base video graphics and audio, and readable wrapping inside the original caption card.
+- Manual QA passed the caption editing and export workflow. Follow-up encodes verified the readability fix for both reported cases. The punctuation-only correction kept the original text size, and the 96-character correction wrapped onto three lines.
+- Release checks passed for type checking, the production build, and all eight tests. Planning and reusable formats remain the next milestone.
+
 ## What we’ll build next
-1. **Render recovery.** Retry an interrupted render and keep the last verified video accessible.
-2. **Caption-only edits.** Correct caption text and export a new MP4 with the existing narration and timing.
-3. **Planning and reusable formats.** Brainstorm from Idea or reuse the teaching structure of a previous video.
-4. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
-5. **First publishing connector.** Verify publishing and supported scheduling for one destination.
+1. **Planning and reusable formats.** Brainstorm from Idea or reuse the teaching structure of a previous video.
+2. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
+3. **First publishing connector.** Verify publishing and supported scheduling for one destination.
 
 Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.

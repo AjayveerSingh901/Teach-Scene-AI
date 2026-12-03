@@ -8,7 +8,7 @@ import type { Project, ProjectDraft, ProjectInput, ProjectPage, ProjectSummary }
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
 import { accountMigration, accountStore } from "./accounts.js";
-import { renderMigration, renderStore } from "./render-store.js";
+import { captionRenderMigration, renderMigration, renderRecoveryMigration, renderStore } from "./render-store.js";
 
 export type Cursor = { updatedAtMs: number; id: string };
 
@@ -76,8 +76,23 @@ export function openProjects() {
     if (row && [0, 1, 2, 3, 4].includes(Number(row.user_version))) db.exec(accountMigration);
     if (row && [0, 1, 2, 3, 4, 5].includes(Number(row.user_version))) {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
-    } else if (row?.user_version !== 6) throw new Error("Unsupported TeachScene AI database version.");
+    }
+    if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
+    else if (row?.user_version !== 7 && row?.user_version !== 8) throw new Error("Unsupported TeachScene AI database version.");
   });
+
+  if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
+    db.exec("PRAGMA foreign_keys = OFF;");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get()?.user_version !== 7) return;
+        db.exec(captionRenderMigration);
+        if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Caption migration left invalid references.");
+      });
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON;");
+    }
+  }
 
   const accounts = accountStore(db, operation => transaction(db, operation));
   const ownership = db.prepare("SELECT deleted_at_ms FROM projects WHERE id = ? AND owner_id = ?");

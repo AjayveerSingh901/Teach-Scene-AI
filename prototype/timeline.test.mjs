@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {original, reviseSample} from './fixtures.mjs';
+import {applyCaptionEdits, captionPatches, captionSegments} from './caption-edit.mjs';
 import {approvedMotion, highlightTargets} from './approved-motion.mjs';
 import {buildTimeline, FPS, validateStoryboard, words} from './timeline.mjs';
 
@@ -98,4 +99,39 @@ test('approved highlights select the named visible target', () => {
   assert.deepEqual(select({motion: 'Highlight Water vapor and Cloud.'}), [1, 2]);
   assert.deepEqual(select({motion: 'Pulse the cloud.'}), []);
   assert.deepEqual(select({motion: 'Highlight the graphic.'}), []);
+});
+
+test('caption corrections retain the saved timing, motion, and original timeline', () => {
+  const base = buildTimeline(original, sceneAudio(original));
+  const snapshot = structuredClone(base);
+  const segments = captionSegments(base);
+  const edit = {segmentId: segments[1].id, text: 'Corrected caption.'};
+  const revised = applyCaptionEdits(base, [edit]);
+  assert.deepEqual(base, snapshot);
+  assert.deepEqual(captionSegments(revised), segments.map(segment =>
+    segment.id === edit.segmentId ? {...segment, text: edit.text} : segment,
+  ));
+  const fieldsWithoutCaptions = (timeline) => ({
+    ...timeline, scenes: timeline.scenes.map(({captions, ...scene}) => scene),
+  });
+  assert.deepEqual(fieldsWithoutCaptions(revised), fieldsWithoutCaptions(base));
+  assert.equal(revised.scenes[0].captions[1].startFrame, base.scenes[0].captions[1].startFrame);
+  assert.equal(revised.scenes[0].captions[1].endFrame, base.scenes[0].captions[1].endFrame);
+});
+
+test('caption patches cover only edited frames and keep the original card on further revisions', () => {
+  const base = buildTimeline(original, sceneAudio(original));
+  const [segment] = captionSegments(base);
+  const first = applyCaptionEdits(base, [{segmentId: segment.id, text: 'The first correction.'}]);
+  const second = applyCaptionEdits(first, [{segmentId: segment.id, text: 'Another correction.'}]);
+  const originalCaption = base.scenes[0].captions[0];
+  assert.deepEqual(captionPatches(base, first), [{
+    ...originalCaption, text: 'The first correction.', layoutText: originalCaption.text,
+  }]);
+  assert.deepEqual(captionPatches(first, second), [{
+    ...originalCaption, text: 'Another correction.', layoutText: originalCaption.text,
+  }]);
+  assert.deepEqual(captionPatches(second, applyCaptionEdits(second, [
+    {segmentId: segment.id, text: 'Another correction.'},
+  ])), []);
 });

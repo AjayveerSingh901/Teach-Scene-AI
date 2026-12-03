@@ -131,7 +131,7 @@ The server validates the visual type and parameters, verifies that each critical
 | --- | --- | --- |
 | `POST /projects/{projectId}/render-jobs` | storyboardVersionId. The server resolves the default English narrator and vertical output profile. | **202** with the queued render job. |
 | `GET /jobs/{jobId}` | No body. | **200** with the current job. A failed job is returned as job data with a structured failure. |
-| `POST /jobs/{jobId}/retry` | Empty JSON object plus a new idempotency key for the retry action. | **202** with the same logical job and a new attempt when the existing job allows retry. Active, nonretryable, or already successful jobs return **409 JOB_NOT_RETRYABLE**. |
+| `POST /jobs/{jobId}/retry` | `{"expectedAttempt":1}` plus a new idempotency key. Send the failed job’s current `attempt`. | **202** with the same job, the next attempt number, and cleared progress and failure. A stale, superseded, active, nonretryable, or successful attempt returns **409 JOB_NOT_RETRYABLE**. Repeat the same key and body after an uncertain response to replay the acknowledgment. |
 
 **Approve the exact version displayed**
 
@@ -176,8 +176,8 @@ Approve the storyboard and create the job in the same database transaction. The 
 | --- | --- | --- |
 | `GET /projects/{projectId}/videos` | Optional limit and cursor using the project list conventions. | **200** with video summaries and nextCursor. |
 | `GET /videos/{videoVersionId}` | No body. | **200** with verified media metadata and relative media paths. |
-| `GET /videos/{videoVersionId}/captions` | No body. | **200** with editable caption segments for that video. Each segment has id, text, startMs and endMs. |
-| `POST /videos/{videoVersionId}/caption-revisions` | One or more unique segment IDs and replacement text. | **202** with a caption_render job tied to the base video. |
+| `GET /videos/{videoVersionId}/captions` | No body. | **200** with `segments`. Each segment has id, text, sceneTitle, startMs and endMs. **409 CAPTION_SOURCE_UNAVAILABLE** when the verified MP4 or its saved timing is unavailable. |
+| `POST /videos/{videoVersionId}/caption-revisions` | One or more unique segment IDs and replacement text of up to 96 characters each. Requires an idempotency key. | **202** with a caption_render job tied to the base video. **409 RENDER_ACTIVE_CONFLICT** when the project has work queued or running. |
 | `GET /videos/{videoVersionId}/stream` | Optional single byte Range for browser seeking. | **200** or **206** with MP4 data and inline disposition. |
 | `GET /videos/{videoVersionId}/download` | Optional single byte Range. | **200** or **206** with the same bytes and attachment disposition. |
 
@@ -200,7 +200,7 @@ Approve the storyboard and create the job in the same database transaction. The 
 }
 ```
 
-For a caption correction, send `{"edits":[{"segmentId":"cap_07","text":"The bulb lights up."}]}` to the chosen version's caption-revisions route. Preserve audio and timing. Validate caption layout before marking the replacement ready. The new MP4 gets a new videoVersionId and retains the parent reference. The previous video and its confirmed posts keep their original artifact.
+For a caption correction, send `{"edits":[{"segmentId":"cap_07","text":"The bulb lights up."}]}` to the chosen version's caption-revisions route. Preserve the selected video’s graphics, audio, and timing. Overlay corrected text in the caption area during the edited segments. The new MP4 gets a new videoVersionId and retains the parent reference. The previous video and its confirmed posts keep their original artifact.
 
 Muted preview is a player control. Muting has no effect on the MP4, its audio track, project revisions or share history.
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import {CaptionCard, CaptionRevision} from './caption-video.jsx';
 import {CustomExplainer} from './custom-video.jsx';
 import {AbsoluteFill, Audio, Composition, Sequence, registerRoot, staticFile, useCurrentFrame} from 'remotion';
 import {FPS, WIDTH, HEIGHT} from './timeline.mjs';
@@ -95,12 +96,7 @@ function Explainer({timeline}) {
         <span style={{color: active ? amber : mint, letterSpacing: 4, fontSize: 24, fontWeight: 700}}>{concept}</span>
         <span style={{color: muted, fontSize: 32, fontWeight: 600}}>{description}</span>
       </div>
-      {caption && <div style={{
-        position: 'absolute', top: 1492, left: 66, right: 144, minHeight: 144,
-        background: '#090f1f', border: '2px solid #364564', borderRadius: 30,
-        boxSizing: 'border-box', padding: '20px 39px', display: 'grid', placeItems: 'center',
-        textAlign: 'center', fontWeight: 700, fontSize: 48, lineHeight: 1.13, color: '#f6f8ff',
-      }}>{caption.text}</div>}
+      {caption && <CaptionCard kind="circuit" text={caption.text} />}
       <div style={{position: 'absolute', top: 1743, left: 66, right: 145, height: 6, background: '#344364', borderRadius: 4}}>
         <div style={{width: (progress * 100) + '%', height: '100%', borderRadius: 4, background: mint}} />
       </div>
@@ -117,6 +113,9 @@ function Root() {
   return <>
     <Composition id="TeachSceneCircuit" component={Explainer} {...common} />
     <Composition id="TeachSceneCustom" component={CustomExplainer} {...common} />
+    <Composition id="TeachSceneCaptionRevision" component={CaptionRevision} width={WIDTH} height={HEIGHT}
+      fps={FPS} durationInFrames={1} defaultProps={{sourceName: 'base.mp4', patches: [], kind: 'circuit', durationInFrames: 1}}
+      calculateMetadata={({props}) => ({durationInFrames: props.durationInFrames})} />
   </>;
 }
 

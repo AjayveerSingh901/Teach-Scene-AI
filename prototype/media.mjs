@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
+import {copyFile, unlink} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -63,6 +64,33 @@ export async function verifyVideo(file, timeline, output) {
   }
   return {durationSeconds, width: video.width, height: video.height, fps: FPS,
     codecs: {video: video.codec_name, audio: audio.codec_name}, cueSamples};
+}
+
+export async function copyVideoAudio(silentVideo, baseVideo, output) {
+  const ffmpegBin = dirname(require.resolve('@remotion/compositor-win32-x64-msvc'));
+  await exec(join(ffmpegBin, 'ffmpeg.exe'), [
+    '-v', 'error', '-y', '-i', silentVideo, '-i', baseVideo,
+    '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', output,
+  ], {windowsHide: true});
+}
+
+export async function renderCaptionVideo(baseVideo, timeline, patches, output, assetsDir, {browserExecutable, onProgress}) {
+  const sourceName = 'base.mp4';
+  const stagedSource = join(assetsDir, sourceName);
+  const renderedPath = join(dirname(output), 'video-only.mp4');
+  await copyFile(baseVideo, stagedSource);
+  try {
+    const serveUrl = await bundle({entryPoint, publicDir: assetsDir});
+    const inputProps = {sourceName, kind: timeline.kind ?? 'circuit', durationInFrames: timeline.durationInFrames, patches};
+    const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable});
+    await renderMedia({
+      serveUrl, composition, inputProps, codec: 'h264', muted: true, imageFormat: 'png', crf: 16,
+      outputLocation: renderedPath, browserExecutable, concurrency: 4, onProgress,
+    });
+    await copyVideoAudio(renderedPath, stagedSource, output);
+  } finally {
+    await Promise.allSettled([unlink(stagedSource), unlink(renderedPath)]);
+  }
 }
 
 export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress}) {
