@@ -100,7 +100,7 @@ h1 {
 .idea-form { display: grid; gap: 20px; }
 .idea-form label { display: grid; gap: 8px; font-weight: 600; }
 .idea-form label .context { display: inline; margin: 0; font-weight: 400; }
-.idea-form input, .idea-form select, .idea-form textarea {
+.idea-form input, .idea-form select, .idea-form textarea, .post-caption-field textarea {
   width: 100%;
   min-height: 44px;
   border: 1px solid #49385a;
@@ -425,3 +425,20 @@ h1 {
 .planning-form textarea { width: 100%; }
 .planning-form .button + .button { margin-left: 8px; }
 @media (max-width: 560px) { .idea-tool-options { grid-template-columns: 1fr; } }
+
+.share-board { width: 100%; border-top: 1px solid #443153; padding-top: 16px; }
+.share-board h3, .share-suggestion h3 { margin: 0 0 10px; }
+.share-destination, .share-suggestion {
+  min-width: 0; padding: 14px 16px; border: 1px solid #543a68; border-radius: 12px; background: #21162e;
+}
+.share-destination .description, .share-composer .context { margin: 6px 0 0; }
+.share-source { display: grid; justify-items: start; gap: 8px; margin-top: 16px; }
+.share-source .context { margin: 0; }
+.share-composer { min-width: 0; }
+.post-caption-field { display: grid; gap: 8px; }
+.post-caption-field textarea { resize: vertical; line-height: 1.55; }
+.share-suggestion { margin-top: 16px; }
+.share-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 721px) {
+  .share-layout { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+}

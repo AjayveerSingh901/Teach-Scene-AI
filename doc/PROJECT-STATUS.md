@@ -20,7 +20,7 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 8 | Render recovery | Verified locally | Reopen an interrupted render, retry the approved storyboard, and retain the last verified video. |
 | 9 | Caption-only edits | Verified locally | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
 | 10 | Planning and reusable formats | Verified locally | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
-| 11 | Sharing board and post drafts | Planned | Select an exact video, download it, and review and edit an optional AI-generated post caption when a compatible destination is available. |
+| 11 | Sharing board and post drafts | Verified locally | Download an exact video and draft, copy, and explicitly save its post caption for manual sharing. |
 | 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
 | 13 | Public homepage | Verified | Check the responsive homepage, interactive demo, and session-aware navigation. |
 | 14 | Local accounts and private workspaces | Verified | Sign up, sign in and out, and verify that one account cannot read or change another account’s projects or media. |
@@ -316,8 +316,33 @@ The approved account screens now support the local studio. Hosted authentication
 
 - QA and code review passed on 4 December 2026. The release includes planning across draft saves, reusable formats labeled by their source export, and two-tab recovery that keeps unsent questions.
 
+### Sharing board and post drafts
+
+- **Video & Share** adapts the destination and composer screens from [Stitch](https://stitch.withgoogle.com/projects/2018989880669039532) for manual sharing. The selected verified version stays pinned in the composer and its MP4 remains available for download. The creator can edit, copy, and explicitly save a per-version post caption.
+- Gemini reads the approved storyboard behind the selected version. **Apply draft** puts a suggestion into the editor. **Save draft** persists it in SQLite migration 10. A stale save offers the latest caption and keeps the local edit available. Connected publishing and scheduling remain the next milestone.
+- Chrome at 390 pixels verified the older version’s download, caption editing, copy feedback, suggestion application, save and reopen, stale save recovery, and version isolation. The downloaded bytes matched the fixture MP4. An isolated migration from 9 to 10 retained both ready video versions with no foreign-key violations. API checks confirmed ownership, same-origin writes, and caption length validation. Simulated Gemini checked approved-source input and quota error recovery. Type checking, production build, and all eight existing tests passed.
+
+### AI post-caption retry review fix
+
+- Caption requests require an idempotency key per video version. Concurrent retries share the in-progress result, and SQLite replays completed suggestions even after a server restart. The browser keeps the pending key for a retry and uses a fresh key after receiving the suggestion.
+- Mocked Gemini checks verified one provider call for overlapping retries and a dropped connection, replay after a restart, ownership checks, and a Chrome retry after a lost response. Regenerating after success started a new request. Type checking, the build, and all eight tests passed. Live Gemini was not used.
+
+
+### Cross-instance AI caption retry fix
+
+- Migration 11 adds a shared SQLite claim for in-flight caption generation. Studio instances sharing one database wait for the same-key result or replay it after completion. A different request for the same account waits for the active request to finish before it can start.
+- Two local server processes with mocked Gemini verified one provider call for overlapping retries, shared replay, recovery after simulating an expired claim from a stopped process, and prevention of a replaced process overwriting the result. Migration from version 10 passed with no foreign-key violations. Type checking, production build, and all eight tests passed. Browser and live Gemini checks were not repeated.
+
+### Manual sharing board QA on 4 December 2026
+
+- A disposable browser run verified that the composer pins an older video, that **Apply draft** leaves the suggestion unsaved, and that **Copy caption** writes the exact caption. Saved captions stayed with their video versions. Both conflict choices worked across two browser tabs, canceling the discard prompt kept the edit, and the composer fit a 390-pixel viewport. A 2,200-character caption reopened intact, and 2,201 characters disabled saving. The pinned version's download matched its stored hash.
+- A simulated quota error kept the typed caption through a successful retry. The suggestion used the approved storyboard title after the project was renamed. Two isolated servers verified cross-instance replay, one provider call for overlapping requests with the same key, a busy response for a different key, expired-claim recovery, and access denial for a second account. The copied workspace upgraded from SQLite version 9 to 11 with no foreign-key violations. Type checking, the production build, and all eight tests passed. Gemini responses were simulated.
+
+### Sharing board and post drafts release
+
+- QA and code review passed on 4 December 2026. This release includes manual sharing, per-version caption drafts, and AI suggestions with retry protection across studio instances.
+
 ## What we’ll build next
-1. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
-2. **First publishing connector.** Verify publishing and supported scheduling for one destination.
+1. **First publishing connector.** Verify publishing and supported scheduling for one destination.
 
 Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.

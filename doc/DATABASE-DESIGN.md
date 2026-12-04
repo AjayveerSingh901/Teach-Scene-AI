@@ -71,6 +71,10 @@ Normalize the request body deterministically when hashing it. The idempotency op
 
 ### Dispatch, retry, and completion
 
+Local SQLite migration 11 adds **post_caption_claims**. An atomic claim tracks one active suggestion per account and ties it to a video version, request key, and expiring token. The result is stored in **idempotency_records** in the same transaction that removes its claim. The token prevents a replaced worker from committing a late result.
+
+Local SQLite migration 10 adds **post_drafts** with one row per video version, a foreign key to **video_versions**, a revision counter, and caption text. The server checks project ownership and compares the submitted revision in the save transaction. Gemini suggestions are returned separately and become durable only when the creator explicitly saves the caption.
+
 Local SQLite migration 9 stores a bounded format snapshot in each selected draft revision and records planning turns against their saved draft revision. The planning worker claims jobs with a lease and stores the reply separately from the draft. Applying a reply to notes uses the existing manual save flow.
 
 Local SQLite migration 8 allows caption render jobs alongside the single storyboard approval. Each caption job stores its base video ID, normalized edits, and the hash of the base timing file. The verified result points to the base through `parentVideoVersionId`. Workers use the base MP4 frames and replace the caption card at edited cues only. The revised export copies the base AAC track and records the corrected text with the original frame timings.

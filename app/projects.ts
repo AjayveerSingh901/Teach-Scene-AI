@@ -8,6 +8,7 @@ import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, Pr
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
 import { planningMigration, planningStore } from "./planning-store.js";
+import { postCaptionClaimMigration, postDraftMigration, postDraftStore } from "./post-drafts.js";
 import type { Storyboard } from "./storyboard-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { accountMigration, accountStore } from "./accounts.js";
@@ -81,7 +82,7 @@ export function openProjects() {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
     }
     if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
-    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9) throw new Error("Unsupported TeachScene AI database version.");
+    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11) throw new Error("Unsupported TeachScene AI database version.");
   });
 
   if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
@@ -99,7 +100,10 @@ export function openProjects() {
 
   transaction(db, () => {
     if (db.prepare("PRAGMA user_version").get()?.user_version === 8) db.exec(planningMigration);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 9) db.exec(postDraftMigration);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 10) db.exec(postCaptionClaimMigration);
   });
+  const postDrafts = postDraftStore(db, operation => transaction(db, operation));
   const planning = planningStore(db, operation => transaction(db, operation));
   const accounts = accountStore(db, operation => transaction(db, operation));
   const ownership = db.prepare("SELECT deleted_at_ms FROM projects WHERE id = ? AND owner_id = ?");
@@ -294,7 +298,7 @@ export function openProjects() {
     });
   }
 
-  return { get, list, listFormats, create, saveDraft, deleteProject, planning, storyboards, renders, accounts, recoverLocalProjects,
+  return { get, list, listFormats, create, saveDraft, deleteProject, planning, storyboards, renders, postDrafts, accounts, recoverLocalProjects,
     owns: (id: string, accountId: string) => ownership.get(id, accountId)?.deleted_at_ms === null,
     close: () => db.close() };
 }

@@ -7,7 +7,7 @@ export class StoryboardError extends Error {
   constructor(public code: string, message: string, public retryable = false) { super(message); }
 }
 
-export function geminiFailure(error: unknown, action: "storyboard" | "revision" | "planning response") {
+export function geminiFailure(error: unknown, action: "storyboard" | "revision" | "planning response" | "post caption") {
   if (error instanceof ProviderHttpError) {
     if (error.status === 503) {
       return new StoryboardError("UPSTREAM_UNAVAILABLE",

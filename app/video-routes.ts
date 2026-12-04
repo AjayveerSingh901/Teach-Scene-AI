@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { pipeline } from "node:stream/promises";
 import type { openProjects } from "./projects.js";
 import { projectIdPattern } from "./project-types.js";
 import { isRecord, readJson, RequestError } from "./project-routes.js";
 import { CAPTION_TEXT_LIMIT, type CaptionEdit, type CaptionSegment } from "./render-types.js";
+import { POST_CAPTION_LIMIT, type PostCaptionSuggestion } from "./post-draft-types.js";
+import { suggestPostCaption } from "./post-drafts.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { captionSegments, readCaptionSource } from "../prototype/caption-edit.mjs";
 
@@ -94,17 +97,20 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
       code, message, retryable: false, requestId: response.getHeader("X-Request-Id"),
     } });
     const list = /^\/api\/v1\/projects\/([^/]+)\/videos$/.exec(url.pathname);
-    const detail = /^\/api\/v1\/videos\/([^/]+)(?:\/(stream|download|captions|caption-revisions))?$/.exec(url.pathname);
+    const detail = /^\/api\/v1\/videos\/([^/]+)(?:\/(stream|download|captions|caption-revisions|post-draft|post-caption-suggestion))?$/.exec(url.pathname);
     if (!list && !detail) return reject(404, "NOT_FOUND", "This video route does not exist.");
     const revising = detail?.[2] === "caption-revisions";
-    if (revising ? request.method !== "POST" : request.method !== "GET" && !head) {
+    const writingDraft = detail?.[2] === "post-draft" && request.method === "PUT";
+    const drafting = detail?.[2] === "post-caption-suggestion";
+    const mustPost = revising || drafting;
+    if (mustPost ? request.method !== "POST" : request.method !== "GET" && !head && !writingDraft) {
       request.resume();
-      response.setHeader("Allow", revising ? "POST" : "GET, HEAD");
+      response.setHeader("Allow", mustPost ? "POST" : detail?.[2] === "post-draft" ? "GET, HEAD, PUT" : "GET, HEAD");
       return reject(405, "METHOD_NOT_ALLOWED", "This method is not available for this video route.");
     }
-    if (revising && request.headers.origin !== url.origin) {
+    if ((mustPost || writingDraft) && request.headers.origin !== url.origin) {
       request.resume();
-      return reject(403, "LOCAL_ORIGIN_REQUIRED", "Edit captions from the local studio.");
+      return reject(403, "LOCAL_ORIGIN_REQUIRED", "Make this request from the local studio.");
     }
 
     let file: FileHandle | undefined;
@@ -132,6 +138,58 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
         return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       }
       if (!action) return send(200, entry.video);
+      if (action === "post-draft") {
+        if (!writingDraft) return send(200, store.postDrafts.get(id));
+        const data = await readJson(request);
+        if (!isRecord(data) || Object.keys(data).length !== 2 || typeof data.baseRevision !== "number" ||
+            !Number.isSafeInteger(data.baseRevision) || data.baseRevision < 0 || typeof data.caption !== "string" ||
+            [...data.caption].length > POST_CAPTION_LIMIT || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(data.caption)) {
+          return reject(422, "INVALID_POST_DRAFT", `Enter a post caption of up to ${POST_CAPTION_LIMIT} characters.`);
+        }
+        if (!store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+        const saved = store.postDrafts.save(id, data.baseRevision, data.caption);
+        return saved ? send(200, saved) : reject(409, "POST_DRAFT_CONFLICT", "This caption was saved in another tab.");
+      }
+      if (drafting) {
+        request.resume();
+        const key = request.headers["idempotency-key"];
+        if (typeof key !== "string" || !/^[!-~]{1,128}$/.test(key)) {
+          return reject(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
+        }
+        const drafts = store.postDrafts;
+        const claim = drafts.claimSuggestion(accountId, id, key);
+        if (claim.kind === "replay") return send(200, claim.suggestion);
+        if (claim.kind === "busy") {
+          return reject(409, "POST_CAPTION_IN_PROGRESS", "Wait for the current caption suggestion to finish.");
+        }
+        try {
+          let suggestion: PostCaptionSuggestion | undefined;
+          if (claim.kind === "waiting") {
+            const deadline = Date.now() + 62_000;
+            while (!response.destroyed && Date.now() < deadline && drafts.suggestionInProgress(accountId, claim.token)) {
+              await wait(250);
+            }
+            if (response.destroyed) return;
+            suggestion = drafts.getSuggestion(id, key);
+          } else {
+            const board = store.storyboards.getVersion(entry.video.storyboardVersionId);
+            if (!board) return reject(409, "POST_CAPTION_SOURCE_UNAVAILABLE", "The approved storyboard could not be found.");
+            // Finish and record the result even if the connection that started it closes.
+            const generated = await suggestPostCaption(id, board);
+            suggestion = drafts.saveSuggestion(accountId, claim.token, key, generated);
+          }
+          if (response.destroyed) return;
+          if (!store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+          if (!suggestion) return reject(409, "POST_CAPTION_RETRY", "Try this caption suggestion again.");
+          return send(200, suggestion);
+        } catch (error) {
+          if (response.destroyed) return;
+          if (error instanceof StoryboardError) return reject(error.code === "POST_CAPTION_DRAFT_UNAVAILABLE" ? 503 : 502, error.code, error.message);
+          throw error;
+        } finally {
+          if (claim.kind === "claimed") drafts.releaseSuggestion(accountId, claim.token);
+        }
+      }
       if (action === "captions" || revising) {
         let edits: CaptionEdit[] | undefined;
         let key: string | undefined;

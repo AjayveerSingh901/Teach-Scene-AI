@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PostComposer } from "./post-composer.js";
 import { CaptionEditor } from "./caption-editor.js";
 import type { RenderJob, VideoPage, VideoVersion } from "./render-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
@@ -16,6 +17,8 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
   exportBusy: boolean; onCaptionExport: (job: RenderJob) => void;
 }) {
   const [page, setPage] = useState<VideoPage>({ items: [], nextCursor: null });
+  const [shareVideo, setShareVideo] = useState<VideoVersion | null>(null);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const [captionVideo, setCaptionVideo] = useState<VideoVersion | null>(null);
   const [manualVersion, setManualVersion] = useState<VideoVersion | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -27,7 +30,7 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
   const [playerRetry, setPlayerRetry] = useState(0);
   const { items, nextCursor: cursor } = page;
   const latestVersion = items.find(item => item.id === latestId) ?? items[0];
-  const version = manualVersion ?? latestVersion;
+  const version = shareVideo ?? manualVersion ?? latestVersion;
   const versions = manualVersion && !items.some(item => item.id === manualVersion.id)
     ? [...items, manualVersion] : items;
   const videosUrl = `${projectUrl}/videos`;
@@ -85,9 +88,9 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
       <div className="dashboard-heading">
         <div>
           <p className="context">Video &amp; Share</p>
-          <h1>Preview your video</h1>
+          <h1>{shareVideo ? "Share video" : "Preview your video"}</h1>
         </div>
-        <button type="button" className="button" onClick={onBack}>Back to storyboard</button>
+        {!shareVideo && <button type="button" className="button" onClick={onBack}>Back to storyboard</button>}
       </div>
       {progress}
       {loading && <p role="status">Loading verified videos…</p>}
@@ -97,7 +100,7 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
       </div>}
       {!loading && !error && !version && <p>No verified videos are available yet.</p>}
       {version && (
-        <div className="video-layout">
+        <div className={shareVideo ? "video-layout share-layout" : "video-layout"}>
           <div className="panel video-canvas">
             <div className="video-canvas-heading"><h2>Preview canvas</h2><span className="badge">9:16 · Vertical</span></div>
             <div className="video-screen">
@@ -112,8 +115,15 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
               <input type="checkbox" checked={muted} onChange={event => onMuteChange(event.target.checked)} />
               Preview muted
             </label>
+            {shareVideo && <div className="share-source">
+              <p className="context">Selected video · {dateFormat.format(new Date(version.approvedAt))} · {duration(version.durationMs)}</p>
+              <a className="button" href={version.downloadUrl} download>Download MP4</a>
+            </div>}
           </div>
-          <div className="panel video-options">
+          {shareVideo ? <PostComposer key={shareVideo.id} version={shareVideo} onClose={() => {
+            setShareVideo(null);
+            requestAnimationFrame(() => shareButton.current?.focus());
+          }} /> : <div className="panel video-options">
             <div className="video-canvas-heading"><h2>Verified video</h2><span className="badge">Ready</span></div>
             <label className="video-version">
               Video version
@@ -148,8 +158,18 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
               </div>
             )}
             <button className="button" type="button" disabled={exportBusy} onClick={() => setCaptionVideo(version)}>Edit captions</button>
-            <a className="button primary download-video" href={version.downloadUrl} download>Download MP4</a>
-          </div>
+            <section className="share-board" aria-labelledby="share-board-heading">
+              <h3 id="share-board-heading">Sharing board</h3>
+              <div className="share-destination">
+                <strong>Manual sharing</strong>
+                <p className="description">Download this version and prepare a caption to post on your preferred platform.</p>
+              </div>
+              <div className="form-actions">
+                <button ref={shareButton} className="button primary" type="button" onClick={() => setShareVideo(version)}>Share video</button>
+                <a className="button" href={version.downloadUrl} download>Download MP4</a>
+              </div>
+            </section>
+          </div>}
         </div>
       )}
     </section>

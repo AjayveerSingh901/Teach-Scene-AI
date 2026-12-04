@@ -237,6 +237,20 @@ Set retryable only when trying the same operation again can help. For timed-out 
 
 ## 8. Sharing Contracts
 
+### Local manual sharing
+
+The current studio uses the selected video’s verified download route and saves one private post draft per video version.
+
+| Method and route | Request | Response |
+| --- | --- | --- |
+| `GET /videos/{videoVersionId}/post-draft` | No body. | **200** with revision and caption. A new draft starts at revision 0 with an empty caption. |
+| `PUT /videos/{videoVersionId}/post-draft` | baseRevision and caption, up to 2,200 characters. An empty caption clears the draft. | **200** with revision and caption. Identical text returns the saved draft. **409 POST_DRAFT_CONFLICT** when different text was saved at a newer revision. |
+| `POST /videos/{videoVersionId}/post-caption-suggestion` | No body. Requires an Idempotency-Key scoped to the video version. | **200** with videoVersionId and suggestedCaption from the approved storyboard. Retries with the same key share in-progress work or replay the completed suggestion across studio instances using the same database. A different request for the account returns **409 POST_CAPTION_IN_PROGRESS** while a claim is active. If the original attempt ends without a result, retry with the same key. The creator must apply and save it explicitly. |
+
+These routes require an owned video. Mutations require a same-origin request. AI suggestions leave the MP4 and saved draft untouched.
+
+### Planned connector contracts
+
 MP4 download uses the verified media route in Section 6. It remains available with zero configured connectors. The sharing board exposes connector capabilities and enables each only after validation. The first rollout qualifies one provider. Each confirmed post targets one verified video and one connected destination.
 
 | Method and route | Request | Response |
