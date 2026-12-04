@@ -1,6 +1,6 @@
 # TeachScene AI Project Status
 
-Updated 3 December 2026.
+Updated 4 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
@@ -19,7 +19,7 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 7 | Video preview and MP4 download | Verified | Play, seek, mute, and download the same verified version. |
 | 8 | Render recovery | Verified locally | Reopen an interrupted render, retry the approved storyboard, and retain the last verified video. |
 | 9 | Caption-only edits | Verified locally | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
-| 10 | Planning and reusable formats | Planned | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
+| 10 | Planning and reusable formats | Verified locally | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
 | 11 | Sharing board and post drafts | Planned | Select an exact video, download it, and review and edit an optional AI-generated post caption when a compatible destination is available. |
 | 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
 | 13 | Public homepage | Verified | Check the responsive homepage, interactive demo, and session-aware navigation. |
@@ -287,9 +287,37 @@ The approved account screens now support the local studio. Hosted authentication
 - Manual QA passed the caption editing and export workflow. Follow-up encodes verified the readability fix for both reported cases. The punctuation-only correction kept the original text size, and the 96-character correction wrapped onto three lines.
 - Release checks passed for type checking, the production build, and all eight tests. Planning and reusable formats remain the next milestone.
 
+### Planning and reusable explainer formats
+
+- The Idea screen adapts **Help me plan** and **Use a format** from the [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532). Planning uses the saved draft and keeps a private conversation. Adding a suggestion to notes leaves it editable until **Save idea** is pressed.
+- A format snapshots three to eight generic teaching beats from one of the account’s verified exports. The draft keeps its own title, topic and notes. Storyboard generation uses the saved beats to determine the number and order of scenes. SQLite migration 9 stores planning jobs and format snapshots.
+- Verification: the production build, type checking and all eight tests passed. An isolated version 8 workspace upgraded with no foreign-key violations. Simulated Gemini responses verified message replay, draft conflicts, account isolation, restart persistence, and a fresh Moon phases storyboard from a four-beat format. Browser interactions verified choosing and manually saving the format, sending a planning message, adding the reply to notes, and recovering the format and notes after reload. A live Gemini request was not made.
+
+### Planning continuity and format titles
+
+- Saving an idea keeps recent successful planning turns available for follow-up. Each turn retains its source revision, and Gemini receives the latest saved idea for the new request.
+- The format picker displays the title of the storyboard used for the source export. Renaming or revising the project leaves that label tied to the exported version.
+- Type checking, production build, and all eight tests passed. Isolated SQLite and mocked Gemini checks verified planning continuity across saves, current draft precedence in the prompt, project isolation, and export title stability after a rename. Browser and live Gemini checks were not repeated.
+
+### Manual planning and format QA on 4 December 2026
+
+- In a disposable browser workspace, a Moon phases draft reused four teaching beats from a water-cycle export and kept its own title, topic, and notes. Choosing or clearing a format required **Save idea**. The format picker retained the exported storyboard title after the source project was renamed. Simulated Gemini produced a four-scene Moon storyboard from the new idea and its saved beats.
+- **Help me plan** blocked sending while the idea had unsaved edits. **Add to notes** preserved existing notes and required an explicit save. Earlier turns survived saving and reloading, and the next request carried the newest saved draft and the earlier turn. A simulated quota error kept the notes and allowed a follow-up. The other account saw its own empty format list, and both panels fit a 390-pixel viewport.
+- The earlier two-tab QA found that **Refresh messages** left the draft stale and reopening cleared the unsent question. The planning recovery change below resolves this finding.
+- SQLite upgraded to version 9 without foreign-key violations. Type checking, the build, and all eight tests passed. Two stills from the current caption renderer confirmed readable wrapping for the earlier punctuation and 96-character examples. This pass used simulated Gemini responses and did not produce another full caption MP4.
+
+### Planning recovery after a competing save
+
+- **Load latest saved idea** updates the draft in the open planning panel and keeps the unsent question. Sending stays blocked while the draft is stale. Loading preserves any local idea edits for manual save, and a failed load leaves the question and recovery action available.
+- Two disposable Chrome tabs reproduced the conflict and verified recovery after a simulated failed load. The retained question was sent against the latest saved revision, and the mocked Gemini reply confirmed that revision. Type checking, the production build, and all eight tests passed. Live Gemini was not used.
+- Manual retest on 4 December 2026 confirmed **Send message** stayed disabled after a competing save and after a simulated HTTP 503 on **Load latest saved idea**. Retrying the load preserved the question and enabled sending. A second two-tab case preserved a local note alongside the other tab's saved title, and sending stayed disabled until **Save idea**. Each question reached simulated Gemini once with the correct revision. The production build, type checking, and all eight tests passed.
+
+### Planning and reusable formats release
+
+- QA and code review passed on 4 December 2026. The release includes planning across draft saves, reusable formats labeled by their source export, and two-tab recovery that keeps unsent questions.
+
 ## What we’ll build next
-1. **Planning and reusable formats.** Brainstorm from Idea or reuse the teaching structure of a previous video.
-2. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
-3. **First publishing connector.** Verify publishing and supported scheduling for one destination.
+1. **Sharing board and post drafts.** Choose a verified version and review an optional AI-generated post caption.
+2. **First publishing connector.** Verify publishing and supported scheduling for one destination.
 
 Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.

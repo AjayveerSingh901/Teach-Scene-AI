@@ -71,6 +71,8 @@ Normalize the request body deterministically when hashing it. The idempotency op
 
 ### Dispatch, retry, and completion
 
+Local SQLite migration 9 stores a bounded format snapshot in each selected draft revision and records planning turns against their saved draft revision. The planning worker claims jobs with a lease and stores the reply separately from the draft. Applying a reply to notes uses the existing manual save flow.
+
 Local SQLite migration 8 allows caption render jobs alongside the single storyboard approval. Each caption job stores its base video ID, normalized edits, and the hash of the base timing file. The verified result points to the base through `parentVideoVersionId`. Workers use the base MP4 frames and replace the caption card at edited cues only. The revised export copies the base AAC track and records the corrected text with the original frame timings.
 
 The local SQLite workspace uses migration 7 for render recovery. A retry archives the previous failure, increments `render_jobs.attempt`, and requeues the same approved storyboard in a single transaction with its idempotency record. The worker starts from narration using a new claim token and output directory. Previous verified video records and files remain available. Checkpoint reuse is reserved for the hosted design below.

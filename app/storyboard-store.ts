@@ -80,7 +80,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     (id,project_id,source_draft_revision,content_json,created_at_ms) VALUES (?,?,?,?,?)`);
   const setHead = db.prepare(`INSERT INTO storyboard_heads VALUES (?,?) ON CONFLICT(project_id)
     DO UPDATE SET storyboard_id = excluded.storyboard_id`);
-  const selectDraft = db.prepare(`SELECT title,input_kind,input_text,notes FROM project_drafts
+  const selectDraft = db.prepare(`SELECT title,input_kind,input_text,notes,format_json FROM project_drafts
     WHERE project_id = ? AND revision = ?`);
   const draftRevision = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ?");
   const insertJob = db.prepare(`INSERT INTO storyboard_jobs
@@ -178,7 +178,8 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
         const draft = selectDraft.get(input.projectId, input.input.sourceDraftRevision);
         if (!draft) throw new Error("Missing saved idea.");
         const source: ProjectDraft = { title: String(draft.title), notes: String(draft.notes),
-          input: { kind: draft.input_kind as ProjectDraft["input"]["kind"], text: String(draft.input_text) } };
+          input: { kind: draft.input_kind as ProjectDraft["input"]["kind"], text: String(draft.input_text) },
+          ...(draft.format_json ? { format: JSON.parse(String(draft.format_json)) } : {}) };
         const parent = input.type === "storyboard_revision" && input.input.expectedStoryboardVersionId
           ? getVersion(input.input.expectedStoryboardVersionId) : undefined;
         if (input.type === "storyboard_revision" && !parent) throw new Error("Missing storyboard revision base.");

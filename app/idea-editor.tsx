@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Project, ProjectDraft, ProjectInput } from "./project-types.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
+import { IdeaTools } from "./idea-tools.js";
 import { VideoPreview } from "./video-preview.js";
 import { RenderProgress, RenderScreen, useRenderApproval } from "./render-progress.js";
 import { StoryboardReview, useStoryboard } from "./storyboard-review.js";
@@ -10,11 +11,14 @@ function changedFields(base: ProjectDraft, draft: ProjectDraft): Partial<Project
   if (base.title !== draft.title) changes.title = draft.title;
   if (base.input.kind !== draft.input.kind || base.input.text !== draft.input.text) changes.input = draft.input;
   if (base.notes !== draft.notes) changes.notes = draft.notes;
+  if ((base.format?.sourceStoryboardVersionId ?? null) !== (draft.format?.sourceStoryboardVersionId ?? null)) {
+    changes.format = draft.format ?? null;
+  }
   return changes;
 }
 
-function fields({ title, input, notes }: ProjectDraft): ProjectDraft {
-  return { title, input, notes };
+function fields({ title, input, notes, format }: ProjectDraft): ProjectDraft {
+  return { title, input, notes, format: format ?? null };
 }
 
 function validate(draft: ProjectDraft) {
@@ -31,6 +35,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const [saved, setSaved] = useState(initialProject);
   const [draft, setDraft] = useState(() => fields(initialProject));
   const [saving, setSaving] = useState(false);
+  const [loadingDraft, setLoadingDraft] = useState(false);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const inFlight = useRef(false);
   const render = useRenderApproval(projectUrl, initialProject.recentRenderJob);
@@ -75,7 +80,9 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
       const project = await readApi<Project>(`${projectUrl}/draft`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseDraftRevision: saved.draftRevision, ...edits }),
+        body: JSON.stringify({ baseDraftRevision: saved.draftRevision, ...edits, format: undefined,
+          ...(edits.format !== undefined ? { formatSourceStoryboardVersionId: edits.format?.sourceStoryboardVersionId ?? null } : {}),
+        }),
         signal: AbortSignal.timeout(8000),
       });
       acknowledge(project);
@@ -124,11 +131,24 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
     setRecovery(null);
   }
 
-  const status = saving ? "Saving…" : recovery?.latest ? "Save conflict" :
+  async function loadLatestDraft() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setLoadingDraft(true);
+    try {
+      const latest = await readApi<Project>(projectUrl, { signal: AbortSignal.timeout(8000) });
+      resolveConflict(latest, true);
+    } finally {
+      setLoadingDraft(false);
+      inFlight.current = false;
+    }
+  }
+
+  const status = loadingDraft ? "Loading saved idea…" : saving ? "Saving…" : recovery?.latest ? "Save conflict" :
     recovery ? "Save failed" : dirty ? "Unsaved changes" : "Saved";
   const needsResolvedConflict = Boolean(recovery?.latest);
   const ideaText = draft.input.text.trim();
-  const canGenerate = !dirty && !saving && !validation && !needsResolvedConflict &&
+  const canGenerate = !dirty && !saving && !loadingDraft && !validation && !needsResolvedConflict &&
     Boolean(ideaText || draft.notes.trim()) && !storyboard.active && !storyboard.submitting;
   const job = storyboard.job;
   const jobStatus = storyboard.active ? (job?.status === "queued" ? "Storyboard queued…" :
@@ -272,7 +292,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
         )}
         {!needsResolvedConflict && (
           <div className="form-actions">
-            <button type="submit" className="button" disabled={saving || !dirty || Boolean(validation)}>
+            <button type="submit" className="button" disabled={saving || loadingDraft || !dirty || Boolean(validation)}>
               {saving ? "Saving…" : recovery ? "Retry save" : "Save idea"}
             </button>
           </div>
@@ -288,6 +308,10 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
         </div>
         {dirty && !saving && <p className="context">Save your changes before creating a storyboard.</p>}
       </form>
+      <IdeaTools projectUrl={projectUrl} revision={saved.draftRevision} dirty={dirty || saving || loadingDraft}
+        format={draft.format ?? null} onLoadDraft={loadLatestDraft} loadingDraft={loadingDraft}
+        onChoose={format => setDraft(current => ({ ...current, format }))}
+        onApply={text => setDraft(current => ({ ...current, notes: [current.notes, text].filter(Boolean).join("\n\n") }))} />
       {earlierResults}
       {openPreview}
       {progress}

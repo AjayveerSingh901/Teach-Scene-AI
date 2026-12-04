@@ -3,7 +3,11 @@ import type { StoryboardJob } from "./storyboard-types.js";
 
 export type ProjectInput = { kind: "topic" | "notes" | "script"; text: string };
 
-export type ProjectDraft = { title: string; input: ProjectInput; notes: string };
+export type TeachingBeat = "introduce" | "explain" | "demonstrate" | "compare" | "recap";
+export type ExplainerFormat = { sourceStoryboardVersionId: string; beats: TeachingBeat[] };
+export type FormatPage = { items: (ExplainerFormat & { title: string })[]; nextCursor: string | null };
+export type ProjectDraft = { title: string; input: ProjectInput; notes: string; format?: ExplainerFormat | null };
+export type DraftWrite = Omit<ProjectDraft, "format"> & { formatSourceStoryboardVersionId?: string | null };
 
 export type ProjectSummary = {
   id: string;
@@ -18,7 +22,7 @@ export type ProjectPage = { items: ProjectSummary[]; nextCursor: string | null }
 
 export type Project = Omit<ProjectSummary, "recentJobStatus"> & ProjectDraft & {
   draftRevision: number;
-  format: null;
+  format: ExplainerFormat | null;
   currentStoryboardVersionId: string | null;
   storyboardMode: "live";
   recentJobs: StoryboardJob[];

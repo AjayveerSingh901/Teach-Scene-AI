@@ -72,7 +72,7 @@ For example, send `{"baseDraftRevision":1,"notes":"Use a flashlight as the examp
 | --- | --- | --- |
 | `GET /explainer-formats?limit=20&cursor=…` | Optional limit and cursor using the project list conventions. | **200** with items containing sourceStoryboardVersionId, title, and a bounded list of generic teaching beats, plus nextCursor. List one candidate per project with a currently verified ready video. |
 | `POST /projects/{projectId}/planning-messages` | baseDraftRevision and message. | **202** with a planning job. Its result contains the assistant message. The operation retains the user's message with its draft context. The assistantMessage result uses the same message shape as GET. |
-| `GET /projects/{projectId}/planning-messages` | No body. | **200** with ordered messages. Each item has id, role, text, sourceDraftRevision and createdAt. |
+| `GET /projects/{projectId}/planning-messages` | No body. | **200** with `items` from the most recent 30 turns and `latestJob` for restoring progress. Each message has id, role, text, sourceDraftRevision and createdAt. |
 | `POST /projects/{projectId}/storyboard-jobs` | baseDraftRevision and expectedStoryboardVersionId, which may be null. | **202** with a storyboard job. |
 | `POST /projects/{projectId}/storyboard-revisions` | baseStoryboardVersionId, instruction, and optional targetSceneId from that storyboard. | **202** with a storyboard revision job. The request requires an idempotency key. |
 | `GET /projects/{projectId}/storyboards` | Optional limit and cursor using the project list conventions. | **200** with version summaries and nextCursor. Each summary has id, parentVersionId, sourceDraftRevision, title, and estimatedDurationMs. Includes preserved results based on stale inputs. |

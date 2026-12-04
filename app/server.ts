@@ -98,7 +98,7 @@ const server = createServer((request, response) => {
   const projectId = projectPage?.[1] ?? "";
   const validProjectId = projectIdPattern.test(projectId);
   const videoRequest = path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path);
-  const projectRequest = path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
+  const projectRequest = path === "/api/v1/explainer-formats" || path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
     path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
   let projectUnavailable = Boolean(projectPage && !validProjectId);
   if (validProjectId || path === "/studio" || videoRequest || projectRequest) {
@@ -171,6 +171,7 @@ server.listen(port, "127.0.0.1", () => {
   try {
     const projects = openProjects();
     const stopStoryboardWorker = projects.storyboards.start();
+    const stopPlanningWorker = projects.planning.start();
     const stopRenderWorker = projects.renders.start();
     workspace = projects;
     handleAccounts = accountApi(projects.accounts, signIn, signUp, projects.owns);
@@ -178,6 +179,7 @@ server.listen(port, "127.0.0.1", () => {
     handleVideos = videoApi(projects);
     server.once("close", () => {
       stopStoryboardWorker();
+      stopPlanningWorker();
       stopRenderWorker();
       projects.close();
     });

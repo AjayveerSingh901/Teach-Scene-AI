@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { projectIdPattern } from "./project-types.js";
-import type { ProjectDraft, ProjectInput } from "./project-types.js";
+import type { DraftWrite, ProjectInput } from "./project-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { Cursor, openProjects } from "./projects.js";
 
@@ -29,8 +29,9 @@ function normalizeDraft(value: unknown) {
   if (typeof title !== "string" || !title.trim() || [...title.trim()].length > 120) {
     return invalidInput("Enter a title with 1 to 120 characters.");
   }
-  if (value.formatSourceStoryboardVersionId !== undefined && value.formatSourceStoryboardVersionId !== null) {
-    throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Reusable formats are not available yet.");
+  const formatId = value.formatSourceStoryboardVersionId;
+  if (formatId !== undefined && formatId !== null && (typeof formatId !== "string" || !projectIdPattern.test(formatId))) {
+    throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a format from one of your ready videos.");
   }
 
   const input = value.input === undefined ? { kind: "topic", text: "" } : value.input;
@@ -47,10 +48,11 @@ function normalizeDraft(value: unknown) {
   if ([...text].length > 20000 || [...notes].length > 20000) {
     throw new RequestError(422, "INPUT_TOO_LONG", "Limit the input and notes to 20,000 characters each.");
   }
-  return { title: title.trim(), input: { kind, text } satisfies ProjectInput, notes };
+  return { title: title.trim(), input: { kind, text } satisfies ProjectInput, notes,
+    ...(formatId === undefined ? {} : { formatSourceStoryboardVersionId: formatId }) };
 }
 
-function normalizePatch(value: unknown): { revision: number; edits: Partial<ProjectDraft> } {
+function normalizePatch(value: unknown): { revision: number; edits: Partial<DraftWrite> } {
   if (!isRecord(value)) return invalidInput("Provide the draft revision and at least one field to save.");
   const { baseDraftRevision, ...fields } = value;
   if (typeof baseDraftRevision !== "number" || !Number.isSafeInteger(baseDraftRevision) ||
@@ -58,10 +60,11 @@ function normalizePatch(value: unknown): { revision: number; edits: Partial<Proj
     return invalidInput("Provide the draft revision and at least one field to save.");
   }
   const normalized = normalizeDraft(fields);
-  const edits: Partial<ProjectDraft> = {};
+  const edits: Partial<DraftWrite> = {};
   if ("title" in fields) edits.title = normalized.title;
   if ("input" in fields) edits.input = normalized.input;
   if ("notes" in fields) edits.notes = normalized.notes;
+  if ("formatSourceStoryboardVersionId" in fields) edits.formatSourceStoryboardVersionId = normalized.formatSourceStoryboardVersionId;
   return { revision: baseDraftRevision, edits };
 }
 
@@ -106,9 +109,11 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
   return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
+    const formatCollection = url.pathname === "/api/v1/explainer-formats";
     const singleProject = /^\/api\/v1\/projects\/([^/]+)$/.exec(url.pathname);
     const deleteRequest = Boolean(singleProject && request.method === "DELETE");
     const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
+    const planning = /^\/api\/v1\/projects\/([^/]+)\/planning-messages$/.exec(url.pathname);
     const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs)$/.exec(url.pathname);
     const renderRetry = /^\/api\/v1\/jobs\/([^/]+)\/retry$/.exec(url.pathname);
     const storyboardResource = /^\/api\/v1\/(jobs|storyboards)\/([^/]+)$/.exec(url.pathname);
@@ -120,8 +125,14 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     }
 
     try {
+      if (planning && read) {
+        if (!projectIdPattern.test(planning[1]) || !store.owns(planning[1], accountId)) {
+          throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+        }
+        return write(200, JSON.stringify(store.planning.thread(planning[1])));
+      }
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
-          ((storyboardPost || renderRetry) && request.method === "POST") || deleteRequest) {
+          ((storyboardPost || renderRetry || planning) && request.method === "POST") || deleteRequest) {
         if (request.headers.origin !== `http://${host}`) {
           request.resume();
           throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
@@ -142,7 +153,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
           const { revision, edits } = normalizePatch(await readJson(request));
-          const result = store.saveDraft(id, revision, edits);
+          const result = store.saveDraft(id, accountId, revision, edits);
           if (result.kind === "not_found") {
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
@@ -159,6 +170,22 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         if (typeof key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(key)) {
           request.resume();
           throw new RequestError(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
+        }
+        if (planning) {
+          const id = planning[1];
+          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
+            request.resume();
+            throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
+          }
+          const body = await readJson(request);
+          if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.baseDraftRevision !== "number" ||
+              !Number.isSafeInteger(body.baseDraftRevision) || body.baseDraftRevision < 1 || typeof body.message !== "string" ||
+              !body.message.trim() || [...body.message.trim()].length > 4000) {
+            throw new RequestError(422, "INVALID_PLANNING_INPUT", "Write a planning message of up to 4,000 characters.");
+          }
+          const result = store.planning.enqueue(id, body.baseDraftRevision, body.message.trim(), key);
+          response.setHeader("Location", result.location);
+          return write(202, result.json);
         }
         if (renderRetry) {
           const jobId = renderRetry[1];
@@ -228,25 +255,26 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
 
       if (!read || draftMatch || storyboardPost || renderRetry) {
         request.resume();
-        response.setHeader("Allow", draftMatch ? "PATCH" : (storyboardPost || renderRetry) ? "POST" : collection ? "GET, HEAD, POST" :
+        response.setHeader("Allow", planning ? "GET, HEAD, POST" : draftMatch ? "PATCH" : (storyboardPost || renderRetry) ? "POST" : collection ? "GET, HEAD, POST" :
           singleProject ? "GET, HEAD, DELETE" : "GET, HEAD");
         throw new RequestError(405, "METHOD_NOT_ALLOWED", "This method is not available for this route.");
       }
       if (storyboardResource) {
         const [, resource, id] = storyboardResource;
         const result = projectIdPattern.test(id) &&
-          (resource === "jobs" ? (store.renders.get(id) ?? store.storyboards.getJob(id)) : store.storyboards.getVersion(id));
+          (resource === "jobs" ? (store.renders.get(id) ?? store.storyboards.getJob(id) ?? store.planning.get(id)) : store.storyboards.getVersion(id));
         if (!result || !store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
           "This storyboard resource could not be found.");
         return write(200, JSON.stringify(result));
       }
-      if (collection) {
+      if (collection || formatCollection) {
         const rawLimit = url.searchParams.get("limit") ?? "20";
         const limit = Number(rawLimit);
         if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
           throw new RequestError(400, "INVALID_LIMIT", "Choose a project list limit from 1 to 50.");
         }
-        return write(200, JSON.stringify(store.list(accountId, limit, parseCursor(url.searchParams.get("cursor")))));
+        const cursor = parseCursor(url.searchParams.get("cursor"));
+        return write(200, JSON.stringify(formatCollection ? store.listFormats(accountId, limit, cursor) : store.list(accountId, limit, cursor)));
       }
 
       const id = url.pathname.slice(root.length + 1);
