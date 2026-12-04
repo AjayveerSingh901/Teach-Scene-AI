@@ -442,3 +442,15 @@ h1 {
 @media (min-width: 721px) {
   .share-layout { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
 }
+
+.instagram-panel { margin-top: 20px; padding-top: 18px; border-top: 1px solid #443153; }
+.instagram-panel .video-canvas-heading h3 { margin: 0; }
+.instagram-review { display: grid; gap: 10px; }
+.instagram-review > div { min-width: 0; }
+.instagram-review dt { color: #c0b8cc; }
+.instagram-review dd { margin: 2px 0 0; }
+.instagram-history ul { list-style: none; padding: 0; display: grid; gap: 10px; }
+.instagram-history li { padding: 14px; border: 1px solid #443153; border-radius: 10px; min-width: 0; }
+.instagram-history li .video-canvas-heading { margin-bottom: 6px; }
+.instagram-history .button { margin-top: 8px; }
+.instagram-panel strong { overflow-wrap: anywhere; }

@@ -71,6 +71,8 @@ Normalize the request body deterministically when hashing it. The idempotency op
 
 ### Dispatch, retry, and completion
 
+Local SQLite migration 12 adds the Instagram connector tables. **instagram_connections** stores the owner’s verified destination and encrypted token. **instagram_oauth_states** binds the expiring one-time login state to the owner, video version and local origin. **instagram_posts** records the confirmed video, account, caption and idempotency key, plus the Meta container and processing state. A worker claims each step, and a resumed submission uses the existing container for status checks.
+
 Local SQLite migration 11 adds **post_caption_claims**. An atomic claim tracks one active suggestion per account and ties it to a video version, request key, and expiring token. The result is stored in **idempotency_records** in the same transaction that removes its claim. The token prevents a replaced worker from committing a late result.
 
 Local SQLite migration 10 adds **post_drafts** with one row per video version, a foreign key to **video_versions**, a revision counter, and caption text. The server checks project ownership and compares the submitted revision in the save transaction. Gemini suggestions are returned separately and become durable only when the creator explicitly saves the caption.

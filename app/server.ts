@@ -5,6 +5,9 @@ import { accountApi, redirect } from "./account-routes.js";
 import { projectApi } from "./project-routes.js";
 import { byteRange, videoApi } from "./video-routes.js";
 import { projectIdPattern } from "./project-types.js";
+import { instagramConfig, instagramProvider } from "./instagram-provider.js";
+import { instagramApi, isInstagramRoute } from "./instagram-routes.js";
+import { startInstagramWorker } from "./instagram-worker.js";
 import { openProjects } from "./projects.js";
 
 const port = Number(process.env.TEACHSCENE_PORT ?? "3000");
@@ -63,6 +66,7 @@ let handleAccounts: ReturnType<typeof accountApi> | undefined;
 let workspace: ReturnType<typeof openProjects> | undefined;
 let handleProjects: ReturnType<typeof projectApi> | undefined;
 let handleVideos: ReturnType<typeof videoApi> | undefined;
+let handleInstagram: ReturnType<typeof instagramApi> | undefined;
 
 const server = createServer((request, response) => {
   const requestId = randomUUID();
@@ -84,6 +88,11 @@ const server = createServer((request, response) => {
   if (!target.startsWith("/")) return reject(400, "INVALID_PATH", "Use a local route.");
   const url = new URL(`http://${host}${target}`);
   const path = url.pathname;
+  if (isInstagramRoute(path)) {
+    if (!handleInstagram) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
+    void handleInstagram(request, response, url);
+    return;
+  }
   if (path === "/sign-in" || path === "/sign-up" || path === "/sign-out") {
     if (!handleAccounts) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
     void handleAccounts(request, response, url, host).catch(() => {
@@ -177,10 +186,15 @@ server.listen(port, "127.0.0.1", () => {
     handleAccounts = accountApi(projects.accounts, signIn, signUp, projects.owns);
     handleProjects = projectApi(projects);
     handleVideos = videoApi(projects);
-    server.once("close", () => {
+    const settings = instagramConfig();
+    const instagram = settings && instagramProvider(settings);
+    handleInstagram = instagramApi(projects, settings, instagram);
+    const stopInstagramWorker = settings && instagram ? startInstagramWorker(projects, settings, instagram) : undefined;
+    server.once("close", async () => {
       stopStoryboardWorker();
       stopPlanningWorker();
       stopRenderWorker();
+      await stopInstagramWorker?.();
       projects.close();
     });
     console.log(`TeachScene AI is running at http://127.0.0.1:${port}`);

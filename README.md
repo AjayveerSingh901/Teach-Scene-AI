@@ -42,6 +42,26 @@ New storyboards and revisions use Gemini. Set `GEMINI_API_KEY` in the ignored `.
 
 Previously verified MP4s are available in **Video & Share**. Export support for new Gemini-generated visuals is pending.
 
+### Test Instagram Reels publishing
+
+Use an Instagram Creator or Business account added to your Meta app for testing. In Meta’s **API setup with Instagram login**, enable the basic and content publishing permissions and register the public callback URI below. The live path needs a configured account and HTTPS endpoint. [Meta login setup](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
+
+Put these settings in the ignored `.env` and restart the studio.
+
+| Setting | Value |
+| --- | --- |
+| `INSTAGRAM_APP_ID` | Instagram App ID from the Meta dashboard. |
+| `INSTAGRAM_APP_SECRET` | Instagram App Secret from the Meta dashboard. |
+| `INSTAGRAM_GRAPH_VERSION` | Graph API version used by your Meta app, for example `v27.0`. |
+| `TEACHSCENE_INSTAGRAM_PUBLIC_ORIGIN` | Public HTTPS origin for the two paths below, for example `https://reels.example.com`. |
+| `TEACHSCENE_INSTAGRAM_TOKEN_KEY` | A stable random 64-character hex key for local token encryption and transfer links. |
+
+Generate the key locally with `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"`. Keep it with the workspace configuration so existing connections remain readable.
+
+Forward only `/integrations/instagram/callback` and `/integrations/instagram/media/*` from that HTTPS origin to the running loopback server. Preserve the path and query, set the upstream Host header to the local host and port such as `127.0.0.1:3000`, and preserve ranged media requests. Keep callback queries and signed media paths out of proxy access logs. In Meta, register the exact callback URI, for example `https://reels.example.com/integrations/instagram/callback`. Meta fetches the selected MP4 through the temporary signed URL. [Meta content publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing)
+
+In **Video & Share**, choose a ready version and select **Share video → Connect Instagram → Review Reel → Publish Reel**. Confirm the test Reel and its AI disclosure in Instagram. Keep TeachScene AI and the HTTPS relay available until the upload finishes. For manual posting, the composer still offers **Download MP4** and **Copy caption**.
+
 The [project status](doc/PROJECT-STATUS.md) records feature progress and verification.
 
 ## Run the local proof

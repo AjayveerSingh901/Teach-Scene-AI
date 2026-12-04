@@ -45,12 +45,13 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const revisableStoryboardId = storyboard.currentSourceRevision === saved.draftRevision ? storyboard.currentId : null;
   const completedVideoId = render.job?.result?.videoVersionId;
   const [latestVideoId, setLatestVideoId] = useState(initialProject.latestReadyVideoVersionId);
-  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && !render.active);
+  const [returningToShare] = useState(() => new URLSearchParams(location.search).has("share"));
+  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && (!render.active || returningToShare));
   const [previewMuted, setPreviewMuted] = useState(false);
-  const [showRender, setShowRender] = useState(render.active || renderFailed);
+  const [showRender, setShowRender] = useState((render.active || renderFailed) && !returningToShare);
   useEffect(() => {
-    if (render.active) setShowRender(true);
-  }, [render.active]);
+    if (render.active && !returningToShare) setShowRender(true);
+  }, [render.active, returningToShare]);
   useEffect(() => {
     if (completedVideoId) {
       setShowRender(false);

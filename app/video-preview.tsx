@@ -17,6 +17,9 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
   exportBusy: boolean; onCaptionExport: (job: RenderJob) => void;
 }) {
   const [page, setPage] = useState<VideoPage>({ items: [], nextCursor: null });
+  const [returnParams, setReturnParams] = useState(() => new URLSearchParams(location.search));
+  const [retryReturn, setRetryReturn] = useState(0);
+  const [returnError, setReturnError] = useState("");
   const [shareVideo, setShareVideo] = useState<VideoVersion | null>(null);
   const shareButton = useRef<HTMLButtonElement>(null);
   const [captionVideo, setCaptionVideo] = useState<VideoVersion | null>(null);
@@ -34,6 +37,7 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
   const versions = manualVersion && !items.some(item => item.id === manualVersion.id)
     ? [...items, manualVersion] : items;
   const videosUrl = `${projectUrl}/videos`;
+  const resumingShare = returnParams.has("share") && !shareVideo && !returnError;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,6 +63,38 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
     });
     return () => controller.abort();
   }, [latestId, retry, videosUrl]);
+
+  useEffect(() => {
+    const id = returnParams.get("share");
+    if (!id) return;
+    const controller = new AbortController();
+    setReturnError("");
+    void readApi<VideoVersion>("/api/v1/videos/" + encodeURIComponent(id), {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    }).then(video => {
+      if (controller.signal.aborted) return;
+      if (videosUrl !== `/api/v1/projects/${video.projectId}/videos`) {
+        setReturnError("This video belongs to a different project.");
+        return;
+      }
+      setManualVersion(video);
+      setShareVideo(video);
+    }).catch(cause => { if (!controller.signal.aborted) setReturnError(errorMessage(cause)); });
+    return () => controller.abort();
+  }, [returnParams, retryReturn, videosUrl]);
+
+  function closeComposer() {
+    if (returnParams.has("share")) {
+      const clean = new URL(location.href);
+      clean.searchParams.delete("share");
+      clean.searchParams.delete("instagram");
+      history.replaceState(history.state, "", clean);
+      setReturnParams(clean.searchParams);
+      setReturnError("");
+    }
+    setShareVideo(null);
+    requestAnimationFrame(() => shareButton.current?.focus());
+  }
 
   async function loadEarlier() {
     const signal = request.current?.signal;
@@ -93,6 +129,11 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
         {!shareVideo && <button type="button" className="button" onClick={onBack}>Back to storyboard</button>}
       </div>
       {progress}
+      {resumingShare && <p role="status">Opening the Instagram draft…</p>}
+      {returnError && !shareVideo && <div className="panel">
+        <p className="notice" role="alert">Couldn’t open the Instagram draft. {returnError}</p>
+        <button type="button" className="button" onClick={() => setRetryReturn(value => value + 1)}>Retry opening draft</button>
+      </div>}
       {loading && <p role="status">Loading verified videos…</p>}
       {error && <div className="panel">
         <p className="notice" role="alert">{error}</p>
@@ -120,10 +161,9 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
               <a className="button" href={version.downloadUrl} download>Download MP4</a>
             </div>}
           </div>
-          {shareVideo ? <PostComposer key={shareVideo.id} version={shareVideo} onClose={() => {
-            setShareVideo(null);
-            requestAnimationFrame(() => shareButton.current?.focus());
-          }} /> : <div className="panel video-options">
+          {shareVideo ? <PostComposer key={shareVideo.id} version={shareVideo}
+            instagramReturn={returnParams.get("share") === shareVideo.id ? returnParams.get("instagram") : null}
+            onClose={closeComposer} /> : <div className="panel video-options">
             <div className="video-canvas-heading"><h2>Verified video</h2><span className="badge">Ready</span></div>
             <label className="video-version">
               Video version
@@ -161,11 +201,11 @@ export function VideoPreview({ projectUrl, latestId, onBack, progress, muted, on
             <section className="share-board" aria-labelledby="share-board-heading">
               <h3 id="share-board-heading">Sharing board</h3>
               <div className="share-destination">
-                <strong>Manual sharing</strong>
-                <p className="description">Download this version and prepare a caption to post on your preferred platform.</p>
+                <strong>Sharing options</strong>
+                <p className="description">Download this version and prepare a caption, or connect Instagram to publish a Reel.</p>
               </div>
               <div className="form-actions">
-                <button ref={shareButton} className="button primary" type="button" onClick={() => setShareVideo(version)}>Share video</button>
+                <button ref={shareButton} className="button primary" type="button" disabled={resumingShare} onClick={() => setShareVideo(version)}>Share video</button>
                 <a className="button" href={version.downloadUrl} download>Download MP4</a>
               </div>
             </section>

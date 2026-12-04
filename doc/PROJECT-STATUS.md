@@ -21,7 +21,7 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 9 | Caption-only edits | Verified locally | Produce a new MP4 after correcting text while keeping the original voiceover and timing. |
 | 10 | Planning and reusable formats | Verified locally | Brainstorm from Idea or reuse only the teaching structure of an existing video. |
 | 11 | Sharing board and post drafts | Verified locally | Download an exact video and draft, copy, and explicitly save its post caption for manual sharing. |
-| 12 | First publishing connector | Planned | Confirm one supported destination, verify publish and supported scheduling, and reconcile uncertain outcomes in sharing history. |
+| 12 | First publishing connector | Instagram Publish now implemented, simulated QA passed | Verify a live Reel, the AI disclosure, and account reconnection. Scheduling follows live verification. |
 | 13 | Public homepage | Verified | Check the responsive homepage, interactive demo, and session-aware navigation. |
 | 14 | Local accounts and private workspaces | Verified | Sign up, sign in and out, and verify that one account cannot read or change another account’s projects or media. |
 | 15 | My Videos dashboard | Verified | Start a draft, reopen work at the relevant stage, and retain an earlier verified video after a render failure. |
@@ -342,7 +342,32 @@ The approved account screens now support the local studio. Hosted authentication
 
 - QA and code review passed on 4 December 2026. This release includes manual sharing, per-version caption drafts, and AI suggestions with retry protection across studio instances.
 
+### Instagram Reels publishing
+
+- **Video & Share** adapts the connection, confirmation, and history screens from the [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532). Connect an Instagram professional account and explicitly confirm the pinned video version, account, and caption. The submitted Reel declares its AI usage.
+- SQLite migration 12 stores encrypted local connections, expiring OAuth state, and publication attempts. Meta receives only a short-lived transfer URL for the selected verified MP4. The worker records the publish boundary before submission and reconciles uncertain outcomes by checking the existing container.
+- Mocked Meta responses verified connection, disclosure, signed media transfer, exact-version confirmation and history at 390 pixels, idempotent replay, and recovery from a dropped publish response. A simulated browser authorization round trip restored the unsaved caption, and an isolated SQLite upgrade from version 11 to 12 kept both existing video versions. Type checking, the production build, and all eight existing tests passed. Live Instagram testing needs the Meta app, a Creator or Business tester account, and the HTTPS relay described in the [setup guide](../README.md#test-instagram-reels-publishing).
+
+### Instagram publishing review fixes
+
+- An explicit Meta token rejection marks the publish attempt as failed and prompts reconnection. The creator can review and confirm a fresh attempt afterward. Ambiguous submissions still require reconciliation.
+- The OAuth return keeps the selected video in the URL during loading, offers a retry after a failed load, and recovers the unsaved caption when its composer opens. The recovery copy stays in the tab until the caption is saved or discarded.
+- Type checking, the production build, and all eight tests passed. Chrome with mocked Meta verified the failed video load and caption recovery after a refresh during retry. The disposable API check verified a rejected token, reconnection, and a subsequent publish. Live Meta was not used.
+
+- Reconnecting after reverting the caption to its saved text now clears the earlier recovery copy. A focused composer remount check confirmed that the reverted caption stays saved and that new unsaved text still recovers. Type checking, the production build, and all eight tests passed.
+
+### Manual Instagram publishing QA on 4 December 2026
+
+- A disposable browser run with simulated Meta verified canceled and successful authorization, restoration of the unsaved caption and selected older video, and review at 390 pixels. Editing the caption after review disabled publishing until a fresh review. The mock received the exact verified MP4 bytes, including a ranged response, the reviewed caption, and the AI-generated content disclosure. SQLite migration 12 preserved the existing video versions. Replay, duplicate prevention, and account isolation passed.
+- A dropped publish response reconciled to **Published** with one provider publish call. The reconciled history still blocks a duplicate and has no **View Reel** link. A normal success after reconnect showed the link from the mock.
+- On the updated build, two simulated video-load failures after authorization preserved the selected video in the URL and the unsaved caption through a reload and retry. Reverting to the saved caption before reconnect cleared the earlier recovery copy. A simulated token rejection showed **Action needed**. Reconnect preserved the caption and allowed a fresh review and successful publish. The fixture shortened the second run's processing wait. Type checking, the build, and all eight tests passed. Live Meta and the HTTPS relay remain unverified.
+
+### Instagram publishing release
+
+- QA and code review passed on 4 December 2026. The release includes Instagram connection, immediate Reel publishing, sharing history, and recovery after interrupted authorization or publication. Simulated QA passed. Live verification with Meta and the HTTPS relay remains pending.
+
 ## What we’ll build next
-1. **First publishing connector.** Verify publishing and supported scheduling for one destination.
+1. **Live Instagram verification.** Confirm a Reel, its disclosure, and reconnect behavior on a controlled account.
+2. **Publishing schedules.** Add scheduling, rescheduling, and cancellation after the live check.
 
 Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.

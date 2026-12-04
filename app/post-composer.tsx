@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { VideoVersion } from "./render-types.js";
 import { POST_CAPTION_LIMIT, type PostCaptionSuggestion, type PostDraft } from "./post-draft-types.js";
+import { InstagramPanel } from "./instagram-panel.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 
-export function PostComposer({ version, onClose }: { version: VideoVersion; onClose: () => void }) {
+function clearCaptionRecovery(key: string) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // The browser may block session storage.
+  }
+}
+
+export function PostComposer({ version, onClose, instagramReturn }: { version: VideoVersion; onClose: () => void; instagramReturn?: string | null }) {
   const url = `/api/v1/videos/${encodeURIComponent(version.id)}`;
   const draftUrl = url + "/post-draft";
   const [saved, setSaved] = useState<PostDraft | null>(null);
@@ -17,6 +26,8 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
   const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const leavingForInstagram = useRef(false);
+  const instagramCaptionKey = `teachscene:instagram-caption:${version.id}`;
   const lifetime = useRef<AbortController | null>(null);
   const suggestionKey = useRef<string | null>(null);
   const dirty = saved !== null && caption !== saved.caption;
@@ -38,14 +49,27 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
         if (controller.signal.aborted) return;
         setSaved(draft);
         setCaption(draft.caption);
+        try {
+          const pending = JSON.parse(sessionStorage.getItem(instagramCaptionKey) ?? "null");
+          if (pending && typeof pending.caption === "string") {
+            if (pending.caption === draft.caption) {
+              clearCaptionRecovery(instagramCaptionKey);
+            } else {
+              setCaption(pending.caption);
+              if (pending.revision !== draft.revision) setConflict(draft);
+            }
+          }
+        } catch {
+          // The saved draft remains available if session storage is unavailable.
+        }
       })
       .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)); });
     return () => controller.abort();
-  }, [draftUrl, reload]);
+  }, [draftUrl, reload, instagramCaptionKey]);
 
   useEffect(() => {
     if (!dirty || !saved) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    const warn = (event: BeforeUnloadEvent) => { if (!leavingForInstagram.current) event.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, saved]);
@@ -62,6 +86,7 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
         signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
       });
       setSaved(updated);
+      clearCaptionRecovery(instagramCaptionKey);
     } catch (cause) {
       if (signal.aborted) return;
       setError(errorMessage(cause));
@@ -132,7 +157,10 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
   function resolveConflict(keepEdits: boolean) {
     if (!conflict) return;
     setSaved(conflict);
-    if (!keepEdits) writeCaption(conflict.caption);
+    if (!keepEdits) {
+      writeCaption(conflict.caption);
+      clearCaptionRecovery(instagramCaptionKey);
+    }
     setConflict(null);
     setError("");
   }
@@ -141,7 +169,9 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
     <div className="video-canvas-heading">
       <h2 id="post-composer-heading" ref={heading} tabIndex={-1}>Draft your post</h2>
       <button type="button" className="button" disabled={saving} onClick={() => {
-        if (!dirty || window.confirm("Discard your unsaved post caption edits?")) onClose();
+        if (dirty && !window.confirm("Discard your unsaved post caption edits?")) return;
+        if (saved) clearCaptionRecovery(instagramCaptionKey);
+        onClose();
       }}>Back to sharing</button>
     </div>
     <p className="description">Save or copy a caption for manual sharing. The video's on-screen captions stay as rendered.</p>
@@ -182,5 +212,20 @@ export function PostComposer({ version, onClose }: { version: VideoVersion; onCl
         <button type="button" className="button" onClick={() => writeCaption(suggestion)}>Apply draft</button>
       </div>}
     </>}
+    <InstagramPanel videoUrl={url} caption={caption} ready={Boolean(saved) && !invalid && !saving && !conflict}
+      returnStatus={instagramReturn ?? null} beforeConnect={() => {
+        if (dirty && saved) {
+          try {
+            sessionStorage.setItem(instagramCaptionKey, JSON.stringify({ revision: saved.revision, caption }));
+          } catch {
+            const issue = new Error("Save your post draft before connecting Instagram.");
+            issue.name = "CaptionRestoreError";
+            throw issue;
+          }
+        } else if (saved) {
+          clearCaptionRecovery(instagramCaptionKey);
+        }
+        leavingForInstagram.current = true;
+      }} />
   </section>;
 }

@@ -249,6 +249,21 @@ The current studio uses the selected video’s verified download route and saves
 
 These routes require an owned video. Mutations require a same-origin request. AI suggestions leave the MP4 and saved draft untouched.
 
+### Instagram Publish now
+
+The current Instagram implementation adds these routes under `/api/v1`. The video-scoped routes require ownership. Writes use same-origin requests.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /videos/{videoId}/instagram` | Returns connector availability, connection summary and publication history for this video. |
+| `POST /videos/{videoId}/instagram/connect` | Returns Meta’s authorization URL with one-time state tied to the signed-in owner, origin, and selected version. |
+| `POST /instagram/finish` | Exchanges the authorization code and returns the local composer URL. Requires the initiating account and origin. |
+| `POST /videos/{videoId}/instagram/disconnect` | Removes the local connection and invalidates outstanding authorization state. |
+| `POST /videos/{videoId}/instagram/publish` | Accepts destinationId and caption with an Idempotency-Key. Queues the confirmed Reel and returns its current state. |
+| `POST /videos/{videoId}/instagram/check` | Accepts postId and requests a throttled read-only check where appropriate. |
+
+The public bridge forwards the OAuth callback to the local browser and serves expiring signed MP4 transfers. A publish request that may have reached Meta stays in **Checking status** until the original container confirms its outcome.
+
 ### Planned connector contracts
 
 MP4 download uses the verified media route in Section 6. It remains available with zero configured connectors. The sharing board exposes connector capabilities and enables each only after validation. The first rollout qualifies one provider. Each confirmed post targets one verified video and one connected destination.
