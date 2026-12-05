@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import type { Project } from "./project-types.js";
 import type { RenderJob, RenderStage } from "./render-types.js";
@@ -123,15 +124,15 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
 }) {
   const failed = job.status === "failed";
   if (failed) return (
-    <section className="video-preview render-recovery">
+    <section className="video-preview render-recovery delivery-render">
       <div className="dashboard-heading">
-        <div><p className="context">Video &amp; Share</p><h1>Render recovery</h1><p className="description">{title}</p></div>
+        <div><p className="delivery-eyebrow">Render recovery</p><h1>{title}</h1></div>
         <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
       </div>
       <div className="render-layout">
-        <div className="recovery-stack">
+        <div className="recovery-stack delivery-render-stage">
           <section className="panel recovery-state" aria-labelledby="recovery-title">
-            <p className="context">Attempt {job.attempt}</p>
+            <p className="delivery-render-mark"><LibraryIcon name="attention" />Attempt {job.attempt}</p>
             <h2 id="recovery-title">{job.failure?.code === "RENDER_INTERRUPTED" ? "Rendering was interrupted" : "Render failed"}</h2>
             <p className="description" role="status">{job.failure?.message ?? "The approved storyboard is still saved."}</p>
             <p className="context">Stopped at {stageLabel[job.stage].toLowerCase()}</p>
@@ -162,28 +163,34 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
     </section>
   );
   return (
-    <section className="video-preview">
+    <section className="video-preview delivery-render">
       <div className="dashboard-heading">
         <div>
-          <p className="context">Video &amp; Share</p>
+          <p className="delivery-eyebrow">Rendering · Video &amp; Share</p>
           <h1>{title}</h1>
         </div>
         <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
       </div>
       <div className="render-layout">
-        <div>
+        <div className="delivery-render-stage">
+          <div className="delivery-render-mark"><LibraryIcon name="progress" />9:16 · Vertical</div>
           <RenderProgress job={job} notice={notice} />
           <p className="description">You can return to My videos while your video renders.</p>
-          {videoId && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
         </div>
         <aside className="panel render-specs">
-          <h2>Video export</h2>
+          <h2>Delivery</h2>
           <dl className="video-specs">
             <div><dt>Format</dt><dd>Vertical MP4</dd></div>
             <div><dt>Resolution</dt><dd>1080 × 1920</dd></div>
             <div><dt>Frame rate</dt><dd>30 fps</dd></div>
           </dl>
-          <p className="description">Download becomes available after verification.</p>
+          <div className="delivery-unavailable" aria-label="Actions available after verification">
+            <button type="button" className="button primary" disabled>Download MP4</button>
+            <button type="button" className="button" disabled>Edit captions</button>
+            <button type="button" className="button" disabled>Share video</button>
+          </div>
+          <p className="description">Preview and delivery become available after verification.</p>
+          {videoId && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
         </aside>
       </div>
     </section>

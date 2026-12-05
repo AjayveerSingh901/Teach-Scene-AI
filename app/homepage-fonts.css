@@ -17,18 +17,26 @@
   font-display: swap;
 }
 
+:root {
+  --font-ui: "Hanken Grotesk", sans-serif;
+  --font-mono: "Space Mono", monospace;
+  --font-heading-weight: 700;
+  --font-heading-tracking: -.045em;
+  --font-wordmark-tracking: -.025em;
+}
+
 .site-wordmark {
   display: inline-flex;
   align-items: center;
   gap: .625rem;
   color: #f6f2fb;
-  font: 700 1.125rem/1.2 "Hanken Grotesk", sans-serif;
-  letter-spacing: -.025em;
+  font: 700 1.125rem/1.2 var(--font-ui);
+  letter-spacing: var(--font-wordmark-tracking);
   white-space: nowrap;
   text-decoration: none;
 }
 .site-wordmark img { flex: none; }
 .brand-heading {
-  font: 700 clamp(2.625rem, 5.4vw, 3.75rem)/1.06 "Hanken Grotesk", sans-serif;
-  letter-spacing: -.045em;
+  font: var(--font-heading-weight) clamp(2.625rem, 5.4vw, 3.75rem)/1.06 var(--font-ui);
+  letter-spacing: var(--font-heading-tracking);
 }

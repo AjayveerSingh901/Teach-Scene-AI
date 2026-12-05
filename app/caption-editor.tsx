@@ -7,8 +7,8 @@ function timecode(ms: number) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + "." + String(Math.floor(ms % 1000 / 10)).padStart(2, "0");
 }
 
-export function CaptionEditor({ version, muted, onMuteChange, onClose, onExport }: {
-  version: VideoVersion; muted: boolean; onMuteChange: (muted: boolean) => void;
+export function CaptionEditor({ title, version, muted, onMuteChange, onClose, onExport }: {
+  title: string; version: VideoVersion; muted: boolean; onMuteChange: (muted: boolean) => void;
   onClose: () => void; onExport: (job: RenderJob) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
@@ -92,15 +92,15 @@ export function CaptionEditor({ version, muted, onMuteChange, onClose, onExport 
   }
 
   return (
-    <section className="video-preview caption-editor">
+    <section className="video-preview caption-editor delivery-caption-editor">
       <div className="dashboard-heading">
         <div>
-          <p className="context">Video &amp; Share</p>
-          <h1>Edit on-screen captions</h1>
+          <p className="context">Video &amp; Share · Step 2 of 3</p>
+          <h1>Edit Captions — {title}</h1>
         </div>
         <button type="button" className="button" disabled={submitting} onClick={onClose}>Back to Video &amp; Share</button>
       </div>
-      <p className="description">Correct the text while keeping the original narration and timing.</p>
+      <p className="delivery-caption-notice"><strong>New export.</strong> Your edits keep the original narration and timing. The original video stays available.</p>
       <form onSubmit={event => void save(event)}>
         <div className="caption-layout">
           <section className="panel caption-preview" aria-labelledby="caption-preview-title">
@@ -126,7 +126,7 @@ export function CaptionEditor({ version, muted, onMuteChange, onClose, onExport 
           </section>
           <section className="panel caption-segments" aria-labelledby="caption-segments-title">
             <div className="video-canvas-heading">
-              <h2 id="caption-segments-title">Caption segments</h2>
+              <h2 id="caption-segments-title">Caption cues</h2>
               {segments && <span className="badge">{segments.length} segments</span>}
             </div>
             {loading && <p role="status">Loading saved captions…</p>}
@@ -157,11 +157,11 @@ export function CaptionEditor({ version, muted, onMuteChange, onClose, onExport 
           </section>
         </div>
         <div className="caption-actions">
-          <p className="description">Saves a new video version.</p>
+          <p className="description"><strong>Step 3 of 3.</strong> Export a new version and keep the original.</p>
           <div className="form-actions">
             <button type="button" className="button" disabled={submitting} onClick={onClose}>Cancel</button>
             <button type="submit" className="button primary" disabled={!edits.length || invalid || submitting}>
-              {submitting ? "Saving captions…" : "Save captions"}
+              {submitting ? "Starting export…" : "Export new version"}
             </button>
           </div>
         </div>

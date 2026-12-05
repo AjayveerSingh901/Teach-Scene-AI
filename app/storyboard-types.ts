@@ -16,7 +16,7 @@ export type StoryboardJob = {
   id: string; projectId: string; type: "storyboard" | "storyboard_revision";
   status: "queued" | "running" | "succeeded" | "failed";
   stage: "queued" | "generating" | "ready" | "failed";
-  input: { sourceDraftRevision: number; expectedStoryboardVersionId: string | null; mode: "sample" | "live"; targetSceneId?: string };
+  input: { sourceDraftRevision: number; expectedStoryboardVersionId: string | null; mode: "sample" | "live"; targetSceneId?: string; instruction?: string };
   result: { storyboardVersionId: string; becameCurrent: boolean } | null;
   failure: { code: string; message: string; retryable: boolean } | null;
 };

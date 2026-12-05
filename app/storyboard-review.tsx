@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Project } from "./project-types.js";
+import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import { checkStoryboardRender } from "./storyboard-render.js";
 import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
@@ -93,7 +94,8 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
   }
 
   return { job, active, earlierIds, currentId, currentSourceRevision: current.sourceDraftRevision, selectedId, reviewing, submitting, notice, review,
-    create: (baseDraftRevision: number) => submit("storyboard-jobs", JSON.stringify({ baseDraftRevision, expectedStoryboardVersionId: currentId })),
+    create: (baseDraftRevision: number, expectedStoryboardVersionId: string | null) =>
+      submit("storyboard-jobs", JSON.stringify({ baseDraftRevision, expectedStoryboardVersionId })),
     revise: (baseStoryboardVersionId: string, instruction: string, targetSceneId?: string) =>
       submit("storyboard-revisions", JSON.stringify({ baseStoryboardVersionId, instruction, targetSceneId })),
     edit: () => setReviewing(false) };
@@ -104,11 +106,99 @@ function seconds(ms: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function StoryboardReview({ id, currentId, currentRevision, busy, onBack, onReview, onRevise,
-  approving, approvedStoryboardId, onApprove, renderProgress }: {
-  id: string; currentId: string | null; currentRevision: number; busy: boolean;
-  onBack: () => void; onReview: (id: string) => void;
-  onRevise: (id: string, instruction: string, targetSceneId?: string) => void;
+function ReviewHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  return <header className="board-review-header">
+    <div className="board-review-header-inner">
+      <a className="wordmark" href="/"><img src="/assets/teachscene-icon.svg" width="28" height="28" alt="" />TeachScene AI</a>
+      <nav className="board-main-nav" aria-label="Studio navigation">
+        <a className="board-my-videos" href="/studio">My Videos</a>
+        <a href="/studio/templates">Templates</a>
+        <a href="/studio/settings">Settings</a>
+      </nav>
+      <div className="board-header-project">
+        <span className="board-header-title" title={title}>{title}</span>
+        <nav aria-label="Workflow progress" className="board-workflow">
+          <button type="button" onClick={onBack}>Idea</button><span aria-hidden="true">→</span>
+          <span aria-current="step">Storyboard</span><span aria-hidden="true">→</span><span>Video &amp; Share</span>
+        </nav>
+      </div>
+      <form className="board-signout" method="post" action="/sign-out"><button type="submit">Sign out</button></form>
+    </div>
+  </header>;
+}
+
+function ReviewHistory({ board, currentId, earlierIds, revising, onReview }: {
+  board: Storyboard; currentId: string | null; earlierIds: string[]; revising: boolean; onReview: (id: string) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const otherIds = [...new Set([board.parentVersionId, ...earlierIds])].filter(
+    (id): id is string => id !== null && id !== board.id && id !== currentId);
+  function choose(id: string) {
+    if (menu.current) menu.current.open = false;
+    onReview(id);
+  }
+  return <details className="board-earlier" ref={menu} onKeyDown={event => {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.preventDefault();
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary")?.focus();
+  }}>
+    <summary><LibraryIcon name="history" />Earlier results<LibraryIcon name="chevron" /></summary>
+    <div className="board-earlier-menu">
+      <p>Saved drafts</p>
+      <span className="board-history-current">
+        {board.id === currentId ? revising ? "Current storyboard · Updating" : "Current storyboard" : "Earlier storyboard"}
+        <small>{seconds(board.estimatedDurationMs)} · {board.scenes.length} scenes</small>
+      </span>
+      {currentId && currentId !== board.id && <button type="button" onClick={() => choose(currentId)}>Return to current version</button>}
+      {otherIds.map((id, index) => <button key={id} type="button" onClick={() => choose(id)}>
+        {id === board.parentVersionId ? "Review previous version" : `Review earlier result ${index + 1}`}
+      </button>)}
+    </div>
+  </details>;
+}
+
+function StoryboardScene({ scene, index, updating, changed }: {
+  scene: Storyboard["scenes"][number]; index: number; updating: boolean; changed: boolean;
+}) {
+  const flagged = scene.reviewFlags.length > 0;
+  return <article className="board-scene" id={`storyboard-scene-${index + 1}`} tabIndex={-1}
+    data-updating={updating || undefined} data-flagged={flagged || undefined}>
+    <div className="board-scene-heading">
+      <div>
+        <span className="board-scene-number">Scene {index + 1}</span>
+        <h2>{scene.title}</h2>
+      </div>
+      <div className="board-scene-markers">
+        {flagged && <span className="board-flag-badge"><LibraryIcon name="flag" />Needs review</span>}
+        {updating && <span className="board-chip board-updating">Updating…</span>}
+        {changed && !updating && <span className="board-chip">Changed</span>}
+        <span className="board-chip" aria-label={`Scene duration ${seconds(scene.estimatedDurationMs)}`}>{seconds(scene.estimatedDurationMs)}</span>
+      </div>
+    </div>
+    {scene.reviewFlags.map(flag => <p key={flag.code} className="board-review-flag">
+      <LibraryIcon name="attention" /><span><strong>Review flag</strong> {flag.message}</span>
+    </p>)}
+    <div className="board-narration"><h3>Narration</h3><p>{scene.narration}</p></div>
+    <div className="board-motion"><h3>Planned motion</h3><p>{scene.visual.parameters.description}</p></div>
+    {(Boolean(scene.visual.parameters.labels?.length) || scene.cues.length > 0) && <div className="board-scene-details">
+      {Boolean(scene.visual.parameters.labels?.length) && <div>
+        <h3>Visual labels</h3>
+        <ul>{scene.visual.parameters.labels?.map((label, i) => <li className="board-chip" key={i}>{label}</li>)}</ul>
+      </div>}
+      {scene.cues.length > 0 && <div className="board-cues">
+        <h3>Motion cues</h3>
+        <ul>{scene.cues.map(cue => <li className="board-chip" key={cue.id} title={cue.action}>“{cue.phrase}”</li>)}</ul>
+      </div>}
+    </div>}
+  </article>;
+}
+
+export function StoryboardReview({ id, projectTitle, currentId, currentRevision, earlierIds, busy, draftDirty,
+  activeRevision, notice, onBack, onReview, onRevise, approving, approvedStoryboardId, onApprove, renderProgress }: {
+  id: string; projectTitle: string; currentId: string | null; currentRevision: number; earlierIds: string[]; busy: boolean; draftDirty: boolean;
+  activeRevision: StoryboardJob | null; notice?: string; onBack: () => void;
+  onReview: (id: string) => void; onRevise: (id: string, instruction: string, targetSceneId?: string) => void;
   approving: boolean; approvedStoryboardId?: string; onApprove: (id: string) => void; renderProgress: ReactNode;
 }) {
   const [board, setBoard] = useState<Storyboard | null>(null);
@@ -116,6 +206,7 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, onBack,
   const [attempt, setAttempt] = useState(0);
   const [instruction, setInstruction] = useState("");
   const [scope, setScope] = useState("");
+  const [activeScene, setActiveScene] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
@@ -130,91 +221,97 @@ export function StoryboardReview({ id, currentId, currentRevision, busy, onBack,
   }, [id, attempt]);
 
   const renderFailure = board && checkStoryboardRender(board).failure;
+  const isCurrent = board?.id === currentId && board?.sourceDraftRevision === currentRevision;
+  const revision = activeRevision?.input.expectedStoryboardVersionId === board?.id ? activeRevision : null;
+  const target = revision?.input.targetSceneId;
+  const targetIndex = board?.scenes.findIndex(scene => scene.id === target) ?? -1;
+  const updating = targetIndex >= 0 ? `Updating Scene ${targetIndex + 1}…` : "Updating storyboard…";
+  const approved = approvedStoryboardId === id;
+  const blockReason = activeRevision ? "Revision in progress. Video generation will unlock once the revision completes."
+    : board && !isCurrent ? "This is an earlier storyboard. Open the current version to generate video."
+      : draftDirty ? "Save the latest idea before generating video."
+        : renderFailure?.message;
+  const canApprove = isCurrent && !busy && !approving && !approved && !renderFailure;
+  const revisedScope = revision ? target ?? "" : scope;
 
-  return (
-    <section className="storyboard-review">
-      <div className="dashboard-heading">
-        <div>
-          <p className="context">Storyboard</p>
-          <h1>{board?.title ?? "Review your storyboard"}</h1>
-        </div>
-        <button className="button" onClick={onBack}>Back to idea</button>
-      </div>
-      {error ? <div className="panel"><p role="alert">{error}</p>
-        <button className="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
-      </div> : !board ? <p role="status">Loading storyboard…</p> : (
-        <>
-          <p className="description">Estimated duration {seconds(board.estimatedDurationMs)} · {board.scenes.length} scenes</p>
-          {board.sourceDraftRevision !== currentRevision &&
-            <p className="notice">This storyboard uses an earlier version of the idea.</p>}
-          {renderFailure && <p className="context">{renderFailure.message}</p>}
-          {board.id === currentId && board.sourceDraftRevision === currentRevision && (
-            <div className="form-actions storyboard-history">
-              <button className="button primary"
-                disabled={busy || approving || approvedStoryboardId === board.id || Boolean(renderFailure)}
-                onClick={() => onApprove(board.id)}>
-                {approvedStoryboardId === board.id ? "Video approved" : "Generate video"}
-              </button>
-            </div>
-          )}
-          {renderProgress}
-          <div className="form-actions storyboard-history">
-            {board.parentVersionId && <button className="button" onClick={() => onReview(board.parentVersionId!)}>
-              Review previous version
-            </button>}
-            {currentId && currentId !== board.id && <button className="button" onClick={() => onReview(currentId)}>
-              Return to current version
-            </button>}
-          </div>
-          {board.id === currentId && board.sourceDraftRevision === currentRevision && (
-            <form className="panel idea-form" onSubmit={event => {
-              event.preventDefault();
-              if (!busy && instruction.trim()) onRevise(board.id, instruction.trim(), scope || undefined);
-            }}>
-              <h2>Request a revision</h2>
-              <label>
-                Apply to
-                <select value={scope} onChange={event => setScope(event.target.value)}>
-                  <option value="">Whole storyboard</option>
-                  {board.scenes.map(scene => <option key={scene.id} value={scene.id}>{scene.title}</option>)}
-                </select>
-              </label>
-              <label>
-                What should change?
-                <textarea value={instruction} rows={3} maxLength={4000}
-                  onChange={event => setInstruction(event.target.value)}
-                  placeholder="Describe the change you want." />
-              </label>
-              <div className="form-actions">
-                <button type="submit" className="button primary" disabled={!instruction.trim() || busy}>
-                  {busy ? "Revising…" : "Create revision"}
-                </button>
+  return <>
+    <ReviewHeader title={projectTitle} onBack={onBack} />
+    <main className="storyboard-review">
+      {error ? <div className="board-panel"><p role="alert">{error}</p>
+        <button type="button" className="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
+      </div> : !board ? <p role="status">Loading storyboard…</p> : <div className="board-layout">
+        <section className="board-main" aria-labelledby="board-title">
+          <div className="board-summary board-panel">
+            <div>
+              <h1 id="board-title">{board.title}</h1>
+              <div className="board-summary-meta">
+                <span className="board-chip" aria-label={`Estimated duration ${seconds(board.estimatedDurationMs)}`}><LibraryIcon name="clock" />{seconds(board.estimatedDurationMs)}</span>
+                <span className="board-chip"><LibraryIcon name="storyboard" />{board.scenes.length} scenes</span>
               </div>
-            </form>
-          )}
-          <ol className="scene-list">
-            {board.scenes.map((scene, index) => (
-              <li key={scene.id} className="panel">
-                <div className="dashboard-heading">
-                  <h2>{index + 1}. {scene.title}</h2>
-                  <div className="form-actions">
-                    {board.changedSceneIds.includes(scene.id) && <span className="badge">Changed</span>}
-                    <span className="badge">{seconds(scene.estimatedDurationMs)}</span>
-                  </div>
-                </div>
-                <dl>
-                  <dt>Narration</dt><dd>{scene.narration}</dd>
-                  <dt>Planned motion</dt><dd>{scene.visual.parameters.description}</dd>
-                  {scene.visual.parameters.labels && <><dt>Visual labels</dt><dd>{scene.visual.parameters.labels.join(" → ")}</dd></>}
-                  {scene.cues.map(cue => <div key={cue.id}><dt>Motion cue</dt><dd>“{cue.phrase}”</dd></div>)}
-                </dl>
-                {scene.reviewFlags.map(flag =>
-                  <p key={flag.code} className="notice"><strong>Review needed</strong> {flag.message}</p>)}
-              </li>
-            ))}
-          </ol>
-        </>
-      )}
-    </section>
-  );
+            </div>
+            <ReviewHistory board={board} currentId={currentId} earlierIds={earlierIds} revising={Boolean(revision)} onReview={onReview} />
+          </div>
+          <div className="board-actionbar">
+            <div className="board-actions">
+              <button type="button" className="button primary" disabled={!canApprove}
+                aria-describedby={blockReason ? "board-block-reason" : undefined}
+                onClick={() => { if (canApprove) onApprove(board.id); }}>
+                <LibraryIcon name="movie" />{approved ? "Video approved" : "Generate video"}
+              </button>
+              <button type="button" className="button" onClick={onBack}><LibraryIcon name="back" />Back to idea</button>
+            </div>
+            <nav className="board-scene-index" aria-label="Scene index">
+              <div className="board-index-caption"><span>Jump to scene</span><span>Total {seconds(board.estimatedDurationMs)}</span></div>
+              <div className="board-scene-links">{board.scenes.map((scene, index) => <a key={scene.id} href={`#storyboard-scene-${index + 1}`}
+                aria-current={activeScene === index ? "location" : undefined} data-flagged={scene.reviewFlags.length > 0 || undefined}
+                data-updating={target === scene.id || undefined} onClick={event => {
+                  const destination = document.getElementById(`storyboard-scene-${index + 1}`);
+                  if (!destination) return;
+                  event.preventDefault();
+                  setActiveScene(index);
+                  destination.focus({ preventScroll: true });
+                  destination.scrollIntoView({ block: "start" });
+                }}>
+                <span>Scene {index + 1}{scene.reviewFlags.length > 0 && <span className="board-scene-dot" aria-label="Needs review" />}</span>
+                <small>{seconds(scene.estimatedDurationMs)}</small>
+              </a>)}</div>
+            </nav>
+          </div>
+          {blockReason && <p className="board-block-reason" id="board-block-reason" role="status">{blockReason}</p>}
+          {notice && <p className="notice" role="alert">{notice}</p>}
+          {renderProgress && <div className="board-render-progress">{renderProgress}</div>}
+          <section className="board-scenes" aria-label="Storyboard scenes">
+            {board.scenes.map((scene, index) => <StoryboardScene key={scene.id} scene={scene} index={index}
+              updating={Boolean(revision && (!target || target === scene.id))}
+              changed={board.changedSceneIds.includes(scene.id)} />)}
+          </section>
+        </section>
+        {isCurrent && <aside className="board-revision board-panel" aria-labelledby="board-revision-heading">
+          <h2 id="board-revision-heading"><LibraryIcon name="edit" />Request a revision</h2>
+          {revision ? <div className="board-revision-state" role="status">
+            <LibraryIcon name="sync" /><div><strong>{updating}</strong>
+              <p>Video generation will unlock once the revision completes.</p></div>
+          </div> : <p className="board-revision-description">Adjust pacing, narration tone, or visual focus before generating your video.</p>}
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (!busy && instruction.trim()) onRevise(board.id, instruction.trim(), scope || undefined);
+          }}>
+            <label>Apply to
+              <select value={revisedScope} disabled={busy} onChange={event => setScope(event.target.value)}>
+                <option value="">Whole storyboard</option>
+                {board.scenes.map((scene, index) => <option key={scene.id} value={scene.id}>Scene {index + 1}: {scene.title}</option>)}
+              </select>
+            </label>
+            <label>What should change?
+              <textarea value={revision?.input.instruction ?? instruction} rows={5} maxLength={4000} readOnly={busy}
+                onChange={event => setInstruction(event.target.value)} placeholder="Describe the change you want." />
+            </label>
+            <button type="submit" className="button primary" disabled={!instruction.trim() || busy}>
+              <LibraryIcon name="sync" />{revision ? "Creating revision…" : "Create revision"}
+            </button>
+          </form>
+        </aside>}
+      </div>}
+    </main>
+  </>;
 }

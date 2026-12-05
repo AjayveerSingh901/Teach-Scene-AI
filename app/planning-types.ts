@@ -1,3 +1,5 @@
+export type PlanningIdea = { title: string; explanation: string };
+
 export type PlanningMessage = {
   id: string;
   role: "user" | "assistant";

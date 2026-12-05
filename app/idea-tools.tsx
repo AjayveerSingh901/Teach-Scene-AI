@@ -1,19 +1,35 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ExplainerFormat, FormatPage, TeachingBeat } from "./project-types.js";
-import type { PlanningJob, PlanningThread } from "./planning-types.js";
+import type { PlanningIdea, PlanningJob, PlanningThread } from "./planning-types.js";
+import { PlanningComposer } from "./planning-composer.js";
+import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 
 const beatLabel: Record<TeachingBeat, string> = {
   introduce: "Introduce", explain: "Explain", demonstrate: "Demonstrate", compare: "Compare", recap: "Recap",
 };
 
-function Beats({ format }: { format: ExplainerFormat }) {
-  return <ol className="format-beats">
-    {format.beats.map((beat, index) => <li key={index}>{beatLabel[beat]}</li>)}
-  </ol>;
+const beatDetails: Record<TeachingBeat, { title: string; description: string }> = {
+  introduce: { title: "Hook & Everyday Question", description: "Pose a relatable question to ground the concept." },
+  explain: { title: "Core Mechanism", description: "Show the step-by-step cause and effect visually." },
+  demonstrate: { title: "Demonstration", description: "Walk through the steps of the process." },
+  compare: { title: "Compare & Contrast", description: "Highlight the key differences side by side." },
+  recap: { title: "Key Takeaway", description: "Summarize the core rule in one clear sentence." },
+};
+
+function FormatTraces() {
+  return <svg className="idea-format-traces" viewBox="0 0 420 620" preserveAspectRatio="xMidYMid slice"
+    fill="none" aria-hidden="true" focusable="false">
+    <path d="M260 112q-78 57 -23 131t214 -11M255 266q54 -66 180 -108M-24 510l43 -23 102 36 125 -86 121 36 79 -53" stroke="#bc8df8" strokeWidth="1.5" />
+    <path d="m-30 565 48 -20 110 26 117 -66 125 26 78 -44" stroke="#6d36c4" strokeWidth="1.5" strokeDasharray="6 6"/>
+    <circle cx="246" cy="437" r="5" stroke="#bc8df8" strokeWidth="2"/>
+    <circle cx="367" cy="473" r="4" fill="#bc8df8" />
+  </svg>;
 }
 
-function FormatPicker({ chosen, onChoose }: { chosen: ExplainerFormat | null; onChoose: (format: ExplainerFormat | null) => void }) {
+export function FormatPicker({ chosen, onChoose, heading = "Use a format", workspace = false }: {
+  chosen: ExplainerFormat | null; onChoose: (format: ExplainerFormat | null) => void; heading?: string; workspace?: boolean;
+}) {
   const [page, setPage] = useState<FormatPage | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -47,8 +63,45 @@ function FormatPicker({ chosen, onChoose }: { chosen: ExplainerFormat | null; on
     }
   }
 
+  if (workspace) {
+    const active = page?.items.find(item => item.sourceStoryboardVersionId === chosen?.sourceStoryboardVersionId);
+    return <section className="idea-format-panel" aria-label="Reusable explainer formats">
+      <div className="idea-format-heading">
+        <span className="idea-format-status">{chosen ? "Active format" : "Blank format"}</span>
+        {chosen && <button className="idea-text-button" type="button" onClick={() => onChoose(null)}>Blank format</button>}
+      </div>
+      <h2>{active?.title ?? (chosen ? "Saved format" : "Blank format")}</h2>
+      <label className="idea-format-select">
+        <span className="idea-sr-only">Switch saved format</span>
+        <select value={chosen?.sourceStoryboardVersionId ?? ""} disabled={!page}
+          onChange={event => onChoose(page?.items.find(item => item.sourceStoryboardVersionId === event.target.value) ?? null)}>
+          <option value="">Choose a saved format</option>
+          {chosen && !active && <option value={chosen.sourceStoryboardVersionId}>Saved format</option>}
+          {page?.items.map(item => <option key={item.sourceStoryboardVersionId} value={item.sourceStoryboardVersionId}>{item.title}</option>)}
+        </select>
+        <LibraryIcon name="chevron" />
+      </label>
+      {error && <p className="notice" role="alert">{error}</p>}
+      {!page && (error ? <button type="button" className="button" onClick={() => setRetry(n => n + 1)}>Reload formats</button>
+        : <p role="status">Loading your formats…</p>)}
+      {page && !page.items.length && !page.nextCursor && <p>A reusable format appears after you export a video.</p>}
+      {page?.nextCursor && <button type="button" className="button" disabled={loading} onClick={() => void more()}>
+        {loading ? "Loading…" : "Load more formats"}
+      </button>}
+      {chosen && <>
+        <div className="idea-beat-heading"><span>Teaching Beats</span><span>{chosen.beats.length} beats</span></div>
+        <ol className="idea-beat-list">{chosen.beats.map((beat, index) => <li key={index}>
+          <span className="idea-beat-order" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
+          <div><h3>{beatDetails[beat].title}</h3><p>{beatDetails[beat].description}</p></div>
+        </li>)}</ol>
+      </>}
+      <p className="idea-format-info">Only the teaching structure is applied. Your topic stays in place.</p>
+      <FormatTraces />
+    </section>;
+  }
+
   return <section className="panel idea-tool-panel" aria-label="Reusable explainer formats">
-    <h2>Use a format</h2>
+    <h2>{heading}</h2>
     <p className="description">Reuse the teaching structure from a verified video. Your topic, narration, and visuals come from this idea.</p>
     <div className="form-actions">
       <button type="button" className="button" aria-pressed={!chosen} onClick={() => onChoose(null)}>Blank format</button>
@@ -70,8 +123,9 @@ function FormatPicker({ chosen, onChoose }: { chosen: ExplainerFormat | null; on
   </section>;
 }
 
-function PlanningPanel({ projectUrl, revision, dirty, onApply, onLoadDraft, loadingDraft }: {
-  projectUrl: string; revision: number; dirty: boolean; onApply: (text: string) => void;
+function PlanningPanel({ projectUrl, revision, idea, busy, onApply, onLoadDraft, loadingDraft, visible }: {
+  visible: boolean;
+  projectUrl: string; revision: number; idea: PlanningIdea; busy: boolean; onApply: (text: string) => void;
   onLoadDraft: () => Promise<void>; loadingDraft: boolean;
 }) {
   const [thread, setThread] = useState<PlanningThread | null>(null);
@@ -83,6 +137,8 @@ function PlanningPanel({ projectUrl, revision, dirty, onApply, onLoadDraft, load
   const [refresh, setRefresh] = useState(0);
   const [sending, setSending] = useState(false);
   const sendingNow = useRef(false);
+  const history = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
   const request = useRef<{ body: string; key: string } | null>(null);
   const url = projectUrl + "/planning-messages";
   const job = thread?.latestJob;
@@ -108,13 +164,19 @@ function PlanningPanel({ projectUrl, revision, dirty, onApply, onLoadDraft, load
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [url, refresh]);
 
+  useLayoutEffect(() => {
+    if (visible && followLatest.current && history.current) {
+      history.current.scrollTop = history.current.scrollHeight;
+    }
+  }, [visible, thread?.items.at(-1)?.id, active, error, threadError, draftConflict]);
+
   async function send() {
     const question = message.trim();
-    if (sendingNow.current || !question || [...question].length > 4000 || dirty || active || draftConflict) return;
+    if (sendingNow.current || !question || [...question].length > 4000 || busy || active || draftConflict) return;
     sendingNow.current = true;
     setSending(true);
     setError("");
-    const body = JSON.stringify({ baseDraftRevision: revision, message: question });
+    const body = JSON.stringify({ baseDraftRevision: revision, message: question, idea });
     if (request.current?.body !== body) request.current = { body, key: crypto.randomUUID() };
     try {
       const next = await readApi<PlanningJob>(url, { method: "POST", body, signal: AbortSignal.timeout(8000),
@@ -146,29 +208,36 @@ function PlanningPanel({ projectUrl, revision, dirty, onApply, onLoadDraft, load
     }
   }
 
-  return <section className="panel idea-tool-panel" aria-label="Planning assistant">
-    <h2>Help me plan</h2>
-    <p className="description">Ask about your audience, learning goal, or pacing. Gemini uses the saved idea.</p>
-    {thread?.items.length ? <ol className="planning-thread">
-      {thread.items.map(item => <li key={item.id} data-role={item.role}>
-        <strong>{item.role === "assistant" ? "Planning assistant" : "You"}</strong>
-        {item.sourceDraftRevision !== revision && <small className="context"> · Earlier saved idea</small>}
-        <p>{item.text}</p>
-        {item.role === "assistant" && item.sourceDraftRevision === revision && (
-          <button type="button" className="button" onClick={() => onApply(item.text)}>Add to notes</button>
-        )}
-      </li>)}
-    </ol> : null}
-    {active && <p role="status">Planning response in progress…</p>}
-    {draftConflict && <p className="notice" role="alert">
-      A newer saved idea is available. Load it here to keep working on your question.
-    </p>}
-    {(error || threadError || job?.failure) && <p className="notice" role="alert">{error || threadError || job?.failure?.message}</p>}
-    {dirty && !loadingDraft && !draftConflict && <p className="context">Save your idea to use the latest edits in planning.</p>}
+  return <section className="idea-planning-panel" aria-label="Planning assistant">
+    <div className="idea-planning-history" ref={history} tabIndex={0} role="region" aria-label="Planning conversation"
+      onScroll={event => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+        if (clientHeight) followLatest.current = scrollHeight - scrollTop - clientHeight < 32;
+      }}>
+      {!thread && !threadError && <p role="status">Loading planning messages…</p>}
+      {thread && !thread.items.length && <p className="idea-planning-empty">Ask about your audience, learning goal, or pacing. The assistant uses the topic you type.</p>}
+      {thread?.items.length ? <ol className="planning-thread" aria-label="Planning messages">
+        {thread.items.map(item => <li key={item.id} data-role={item.role}>
+          <strong className="idea-message-author">{item.role === "assistant" ? "TeachScene AI" : "You"}</strong>
+          {item.sourceDraftRevision !== revision && <small className="context">Earlier saved idea</small>}
+          <p>{item.text}</p>
+          {item.role === "assistant" && item.sourceDraftRevision === revision && (
+            <div className="idea-add-note"><button type="button" className="button" disabled={busy} onClick={() => onApply(item.text)}>
+              <LibraryIcon name="plus" />Add to explanation
+            </button></div>
+          )}
+        </li>)}
+      </ol> : null}
+      {active && <p role="status">Planning response in progress…</p>}
+      {draftConflict && <p className="notice" role="alert">
+        A newer saved idea is available. Load it here to keep working on your question.
+      </p>}
+      {(error || threadError || job?.failure) && <p className="notice" role="alert">{error || threadError || job?.failure?.message}</p>}
+    </div>
     <form className="planning-form" onSubmit={event => { event.preventDefault(); void send(); }}>
-      <label>Planning message<textarea rows={3} maxLength={4000} value={message} disabled={sending}
-        placeholder="How can I explain this in about a minute?" onChange={event => setMessage(event.target.value)} /></label>
-      <button type="submit" className="button primary" disabled={!thread || !message.trim() || dirty || active || sending || draftConflict}>Send message</button>
+      <PlanningComposer message={message} onChange={setMessage} sending={sending} visible={visible}
+        onTranscript={text => setMessage(current => (current ? current.trimEnd() + " " + text : text).slice(0, 4000))}
+        canSend={Boolean(thread && message.trim() && !busy && !active && !sending && !draftConflict)} />
       {draftConflict && <button type="button" className="button" disabled={loadingDraft}
         onClick={() => void loadDraft()}>{loadingDraft ? "Loading saved idea…" : "Load latest saved idea"}</button>}
       {threadError && <button type="button" className="button" onClick={() => setRefresh(value => value + 1)}>Refresh messages</button>}
@@ -176,26 +245,37 @@ function PlanningPanel({ projectUrl, revision, dirty, onApply, onLoadDraft, load
   </section>;
 }
 
-export function IdeaTools({ projectUrl, revision, dirty, format, onChoose, onApply, onLoadDraft, loadingDraft }: {
-  projectUrl: string; revision: number; dirty: boolean; format: ExplainerFormat | null;
+export function IdeaTools({ projectUrl, revision, idea, busy, format, onChoose, onApply, onLoadDraft, loadingDraft }: {
+  projectUrl: string; revision: number; idea: PlanningIdea; busy: boolean; format: ExplainerFormat | null;
   onChoose: (format: ExplainerFormat | null) => void; onApply: (text: string) => void;
   onLoadDraft: () => Promise<void>; loadingDraft: boolean;
 }) {
-  const [panel, setPanel] = useState<"planning" | "format" | null>(null);
-  return <div className="idea-tools">
-    <div className="idea-tool-options">
-      <button type="button" className="button" aria-expanded={panel === "planning"}
-        onClick={() => setPanel(panel === "planning" ? null : "planning")}>
-        <strong>Help me plan</strong><span className="context">Brainstorm with AI</span>
+  const [panel, setPanel] = useState<"planning" | "format">("planning");
+  const planningTab = useRef<HTMLButtonElement>(null);
+  const formatTab = useRef<HTMLButtonElement>(null);
+  return <aside className="idea-tools" aria-label="Planning tools">
+    <div className="idea-tool-tabs" role="tablist" aria-label="Planning tools" onKeyDown={event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === "Home" ? "planning" : event.key === "End" ? "format" : panel === "planning" ? "format" : "planning";
+      setPanel(next);
+      (next === "planning" ? planningTab : formatTab).current?.focus();
+    }}>
+      <button type="button" id="idea-planning-tab" ref={planningTab} role="tab" aria-controls="idea-planning-panel"
+        aria-selected={panel === "planning"} tabIndex={panel === "planning" ? 0 : -1} onClick={() => setPanel("planning")}>
+        <LibraryIcon name="spark" />Help me plan
       </button>
-      <button type="button" className="button" aria-expanded={panel === "format"}
-        onClick={() => setPanel(panel === "format" ? null : "format")}>
-        <strong>Use a format</strong><span className="context">Choose a teaching structure</span>
+      <button type="button" id="idea-format-tab" ref={formatTab} role="tab" aria-controls="idea-format-panel"
+        aria-selected={panel === "format"} tabIndex={panel === "format" ? 0 : -1} onClick={() => setPanel("format")}>
+        <LibraryIcon name="storyboard" />Use a format
       </button>
     </div>
-    {format && <Beats format={format} />}
-    {panel === "planning" && <PlanningPanel projectUrl={projectUrl} revision={revision} dirty={dirty} onApply={onApply}
-      onLoadDraft={onLoadDraft} loadingDraft={loadingDraft} />}
-    {panel === "format" && <FormatPicker chosen={format} onChoose={onChoose} />}
-  </div>;
+    <div className="idea-tool-slot" id="idea-planning-panel" role="tabpanel" aria-labelledby="idea-planning-tab" hidden={panel !== "planning"}>
+      <PlanningPanel visible={panel === "planning"} projectUrl={projectUrl} revision={revision} idea={idea} busy={busy} onApply={onApply}
+        onLoadDraft={onLoadDraft} loadingDraft={loadingDraft} />
+    </div>
+    <div className="idea-tool-slot" id="idea-format-panel" role="tabpanel" aria-labelledby="idea-format-tab" hidden={panel !== "format"}>
+      <FormatPicker chosen={format} onChoose={onChoose} workspace />
+    </div>
+  </aside>;
 }

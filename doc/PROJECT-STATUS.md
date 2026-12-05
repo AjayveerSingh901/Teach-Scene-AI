@@ -1,6 +1,6 @@
 # TeachScene AI Project Status
 
-Updated 4 December 2026.
+Updated 5 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
@@ -365,6 +365,102 @@ The approved account screens now support the local studio. Hosted authentication
 ### Instagram publishing release
 
 - QA and code review passed on 4 December 2026. The release includes Instagram connection, immediate Reel publishing, sharing history, and recovery after interrupted authorization or publication. Simulated QA passed. Live verification with Meta and the HTTPS relay remains pending.
+
+### Homepage circuit demo removal
+
+- Removed the finished circuit explainer, MP4 download link, and gallery reference from the homepage. A disposable server confirmed the page serves without the demo and its in-page links resolve. Type checking, the production build, and all eight tests passed.
+
+### Homepage footer cleanup
+
+- The homepage footer displays the TeachScene AI wordmark, tagline, and copyright. Removed its section links and account controls. A disposable server verified both signed-in and signed-out markup, including the header navigation and account controls. Type checking, the production build, and all eight tests passed.
+
+### Redesigned My Videos and template settings
+
+- Implemented the [revised My Videos Stitch screen](https://stitch.withgoogle.com/projects/2018989880669039532) with a responsive project grid, real verified video frames, render status and progress, title search, status filtering, sorting, and deletion from each project’s options menu. The mobile navigation opens Templates and Settings from a compact menu.
+- Templates reuse teaching beats from the account’s verified exports. Settings lets each account save a default template or reset it to blank. The default applies when creating from My Videos. Existing drafts keep their saved formats.
+- Chrome verified the desktop grid, 390-pixel mobile layout, decoded MP4 thumbnail, empty state, search beyond the initial page, delete cancellation and confirmation, and saving and resetting template settings. API checks verified ownership, ordering and pagination, default template creation, and replaying a creation after a preference change. An isolated SQLite upgrade from 12 to 13 preserved the workspace. Type checking, the production build, and all eight tests passed.
+
+### Illustrated My Videos empty state
+
+- Applied the latest Stitch empty-state design with the original circuit, eclipse, and DNA illustration, a centered welcome card, and a single **Create an explainer** action. The artwork is bundled locally.
+- Chrome verified the illustration and layout at 390 and 1440 pixels and confirmed that the action opens a new project. The populated library and template settings passed the regression check. Type checking, the production build, and all eight tests passed.
+
+### Redesigned Idea workspace
+
+- Implemented the [updated Idea screens from Stitch](https://stitch.withgoogle.com/projects/2018989880669039532) with the project and workflow header, two-panel desktop editor, stacked mobile layout, and original workspace artwork. The tools use real planning messages and saved formats. The save status continues to reflect manual saving.
+- Chrome at 1440 and 390 pixels verified the layout, input modes, unsent questions across tab changes, draft recovery, applying notes, and saved formats. Mocked Gemini verified planning and the transition to storyboard review. Type checking, the production build, and all eight tests passed.
+
+### Redesigned Storyboard review
+
+- Implemented the [approved Stitch Storyboard layouts](https://stitch.withgoogle.com/projects/2018989880669039532) for desktop, mobile, and revisions in progress. The review shows scene navigation, narration, motion directions, visual labels, motion cues, review flags, and earlier results.
+- A pending revision highlights its scope and restores the submitted instruction after reload. Video generation stays disabled while the revision runs and when reviewing an earlier version.
+- Chrome at 1440 and 390 pixels verified the responsive layouts, scene navigation and focus, earlier-version navigation, and a targeted revision from submission through completion with a simulated Gemini response. The production build, TypeScript check, and all eight tests passed.
+
+### Shared homepage typography
+
+- The homepage, account screens, and Studio use shared typography settings. Studio headings and wordmarks match the homepage weights and letter spacing. Hanken Grotesk is used for interface text, and Space Mono is used for details such as timings and counters.
+
+- Chrome verified the loaded font, heading style, and viewport fit on the homepage, account screens, My Videos, Templates, Settings, Idea, and Storyboard. The Storyboard revision and navigation checks also passed. The production build, TypeScript check, and all eight tests passed.
+
+- The typography follow-up increased the Storyboard and library titles to 36 px on desktop and 28 px on phones. The Idea title and Storyboard section labels also have stronger typography. Chrome confirmed the loaded font and measured title sizes on desktop and mobile, including the Storyboard at 320 px with no horizontal overflow. The production build, TypeScript check, and all eight tests passed.
+
+### Video editing entry and planning dictation
+
+- My Videos includes a visible Edit video action when a project has a verified export. The editing choices open captions for that export or show the storyboard it used. The caption editor guides the user through reviewing changes and starting a new export.
+
+- Help me plan has a redesigned message composer with English browser dictation, stop and cancel controls, and typing available if the microphone is unavailable. Dictation adds editable text before sending.
+
+- In Chrome at 390 pixels, verified the editing link, exact caption version, navigation to the source and current storyboards, and simulated dictation results, cancellation, and permission denial. Used an isolated workspace. Physical microphone access and MP4 re-encoding were outside this check. Production build, type checking, and all eight tests passed.
+
+- The planning conversation now fills a single scrolling area directly above the compact composer. Short conversations size to their content, and long conversations open at the newest message. Chrome at 1440 and 390 pixels verified the layout, with transcript insertion, cancellation, and permission denial checked using simulated dictation. The production build, type check, and all eight tests passed.
+
+### Topic-only Idea workflow
+
+- The Idea page has one topic field. Create storyboard saves the topic and starts generation in one action. A failed generation keeps the topic and can be retried. New untitled projects take their title from the first line of the topic.
+- Help me plan uses the topic currently in the editor without saving a draft. Add to topic appends a suggestion for review. SQLite migration 14 stores the topic sent with the planning request. Existing project data and planning turns are retained.
+- A 390-pixel Chrome run with simulated Gemini verified planning with an unsaved topic, applying a suggestion, saving and creating a storyboard in one action, and retrying after failure. The production build, TypeScript check, and all eight tests passed.
+
+### Motion cue recovery
+
+- A diagram or process scene whose requested phrase is missing or repeated now starts its motion at the first spoken word and shows a nonblocking timing note. Valid cues keep their original timing.
+
+- Simulated Gemini and speech alignment verified missing and repeated cues, exact cue timing, render eligibility, scoped revision, and blocking source warnings. The production build, TypeScript check, and all eight tests passed.
+
+### Compact Idea form with topic title
+
+- Create an explainer now has a required Topic title and a short optional explanation. The topic title is the project name in My Videos. Create storyboard still saves and generates in one action. Help me plan receives both fields, and Add to explanation adds chat suggestions to the optional box. Older project text remains available.
+
+- Chrome at 390 and 1440 pixels verified the compact layout, title validation, title-only generation, chat suggestions, reopening saved fields, and opening older drafts. Gemini was simulated. The production build, TypeScript check, and all eight tests passed.
+
+### Redesigned Video & Share
+
+- Implemented the [Stitch Video & Share workspace](https://stitch.withgoogle.com/projects/2018989880669039532), using the Cinematic Dark desktop design and the mobile, rendering, recovery, and caption-editing variants. The vertical player, version selector, specifications, download, source storyboard, and recent sharing history use the selected export.
+
+- Chrome at 1440 and 390 pixels verified a real MP4 first frame and playback, seeking, switching versions, mobile specs, caption and sharing entry, source storyboard navigation, rendering progress, and access to a previous export after a failure. A separate check verified seeking to a saved caption cue. The production build, TypeScript check, and all eight tests passed. Live Instagram publishing was outside this check.
+
+### Review fixes for topic titles and planning
+
+- Renaming an older draft preserves the original source text and notes as separate fields. The title can be saved and a storyboard generated even when the two fields together exceed 20,000 characters.
+- Planning now sends the current title and explanation as a snapshot, including an explicitly cleared explanation. SQLite migration 15 stores the snapshot per planning job. Existing planning requests and drafts remain compatible.
+- Chrome and simulated Gemini verified the reported 12,000-character source and notes case and confirmed the replacement title and empty explanation in the provider request. The production build, TypeScript check, and all eight tests passed.
+
+### Edits to long legacy explanations
+
+- SQLite migration 16 stores edited explanations in a field that accommodates the full legacy source and notes, including their separator. Storyboard generation uses the edited explanation. Opening an older draft preserves its original text.
+- Chrome verified the upgrade from SQLite 15, a one-character edit resulting in a 24,003-character explanation, storyboard submission with the exact text in the simulated Gemini request, and persistence after reopening. The production build, TypeScript check, and all eight tests passed.
+
+### Manual workspace redesign QA on 5 December 2026
+
+- Browser checks covered homepage cleanup, library search, status filtering, alphabetical sort, decoded export thumbnails, mobile navigation, and the illustrated empty library. Saving a default template supplied four teaching beats to a new project, and resetting the default to blank persisted after reload.
+- Title-only creation, planning from unsaved fields, simulated dictation with cancellation and permission denial, and adding a suggestion to the explanation passed. The 24,003-character legacy edit reached the provider fixture exactly and persisted. A separate planning request carried the renamed title and explicitly empty explanation. The copied workspace upgraded from schema 12 to 16 with no foreign-key violations.
+- Storyboard navigation focused the selected scene at 320 pixels. Missing and repeated motion cues showed nonblocking notes, and a scoped revision retained its instruction through reload while blocking video generation. Delivery checks covered playback, keyboard seeking, five-second rewind, mute, switching versions, opening the selected export’s captions and seeking to a caption cue, source storyboard navigation, sharing entry, and duration-error recovery. Layout checks covered 320, 390, and 1440 pixels across the tested screens.
+- Type checking, the production build, and all eight tests passed. The pass used existing verified MP4s and simulated Gemini and speech recognition. It did not generate a new MP4, use a physical microphone, or publish to Instagram.
+
+### Workspace redesign approval
+
+- The project owner confirmed that QA and code review passed on 5 December 2026. The approved changes cover the homepage cleanup, Studio library and templates, the Idea and Storyboard screens, video editing and delivery, and legacy draft recovery fixes.
+
+- Live Instagram publishing remains pending.
 
 ## What we’ll build next
 1. **Live Instagram verification.** Confirm a Reel, its disclosure, and reconnect behavior on a controlled account.

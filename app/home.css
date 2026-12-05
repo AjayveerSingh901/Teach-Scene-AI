@@ -10,11 +10,11 @@
         padding: 0;
         background-color: #0B0910;
         color: #C0B8CC;
-        font-family: 'Hanken Grotesk', sans-serif;
+        font-family: var(--font-ui);
       }
     }
     .font-mono-custom {
-      font-family: 'Space Mono', monospace;
+      font-family: var(--font-mono);
     }
     /* Timeline scrubber custom styling */
     input[type=range].scrubber {
@@ -77,7 +77,6 @@
 :root { color-scheme: dark; }
 html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; }
 .header-inner { min-height: 4rem; }
-.finished-video { max-width: 19rem; aspect-ratio: 9 / 16; height: auto; }
 .skip-link {
   position: fixed;
   left: 1rem;
@@ -149,8 +148,6 @@ input[type=range].scrubber { min-height: 44px; touch-action: pan-y; }
   .sun-key { background: #f59e0b; }
   .moon-key { background: #bc8df8; }
   .earth-key { background: #7c3aed; }
-  .footer-nav { column-gap: .5rem; }
-  .footer-nav a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: .5rem; font-size: .875rem; }
 }
 
 @media (max-width: 479px) {

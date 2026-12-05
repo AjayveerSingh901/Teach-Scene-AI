@@ -33,7 +33,7 @@ erDiagram
 | Record | Responsibility |
 | --- | --- |
 | **projects** | Current draft, current reviewable storyboard, latest ready video, and monotonic order for accepted render intents. |
-| **project_drafts** | Immutable autosave snapshots. An optional format stores source storyboard provenance and a bounded snapshot of generic teaching beats. The current revision increments when editable draft fields change. |
+| **project_drafts** | Immutable draft snapshots. An optional format stores source storyboard provenance and a bounded snapshot of generic teaching beats. The current revision increments when editable draft fields change. |
 | **planning_messages** | User and assistant messages tied to the input revision and planning job. The ordinal gives a stable conversation order. |
 | **storyboard_versions** | Immutable lineage with the source input revision and an optional parent. Scene data and changed scene IDs are stored as validated JSON. |
 | **jobs**, **job_attempts**, **job_checkpoints** | Stable job ID and input snapshot, execution attempts with leases, and reusable outputs. A render job includes its approval snapshot. A post-caption draft job references the selected video and stores its suggestion as a result without altering the video or its posts. |
@@ -50,7 +50,7 @@ The Project, Storyboard, Job, Video, and Post API objects are projections. Map i
 
 Use short transactions for state changes involving a read and subsequent write. Reserve a write with **BEGIN IMMEDIATE** when it simplifies a competing claim or approval. Never hold a transaction open across a provider request, rendering, or file IO. [SQLite transaction behavior](https://sqlite.org/lang_transaction.html)
 
-### Project creation and autosave
+### Project creation and draft saving
 
 - Create the project, its first draft, and the idempotency response together. The deferred current-draft reference permits both rows to be inserted in one transaction.
 - On PATCH, compare **baseDraftRevision** to the current revision. Insert the next immutable snapshot and update the pointer in the same transaction. A stale revision gets **409 DRAFT_REVISION_CONFLICT** and leaves the saved draft untouched.
@@ -71,13 +71,15 @@ Normalize the request body deterministically when hashing it. The idempotency op
 
 ### Dispatch, retry, and completion
 
+Local SQLite migration 13 adds **template_settings**, with one optional default storyboard source per account. The server verifies that the source is owned and exported. Creating with the default snapshots its teaching beats in the new draft. If the source project is deleted, future default-based drafts start blank.
+
 Local SQLite migration 12 adds the Instagram connector tables. **instagram_connections** stores the owner’s verified destination and encrypted token. **instagram_oauth_states** binds the expiring one-time login state to the owner, video version and local origin. **instagram_posts** records the confirmed video, account, caption and idempotency key, plus the Meta container and processing state. A worker claims each step, and a resumed submission uses the existing container for status checks.
 
 Local SQLite migration 11 adds **post_caption_claims**. An atomic claim tracks one active suggestion per account and ties it to a video version, request key, and expiring token. The result is stored in **idempotency_records** in the same transaction that removes its claim. The token prevents a replaced worker from committing a late result.
 
 Local SQLite migration 10 adds **post_drafts** with one row per video version, a foreign key to **video_versions**, a revision counter, and caption text. The server checks project ownership and compares the submitted revision in the save transaction. Gemini suggestions are returned separately and become durable only when the creator explicitly saves the caption.
 
-Local SQLite migration 9 stores a bounded format snapshot in each selected draft revision and records planning turns against their saved draft revision. The planning worker claims jobs with a lease and stores the reply separately from the draft. Applying a reply to notes uses the existing manual save flow.
+Local SQLite migration 9 stores a bounded format snapshot in each selected draft revision and records planning turns against their saved draft revision. The planning worker claims jobs with a lease and stores the reply separately from the draft. SQLite migration 14 adds optional topic context to each planning job. Migration 15 adds a snapshot of the title and explanation so planning can use the current editor fields, including a cleared explanation. Both migrations preserve earlier turns. SQLite migration 16 adds a nullable explanation to immutable draft revisions. Earlier source text and notes are retained, and a supplied explanation takes precedence for generated content. Applying a reply updates the on-screen topic. Create storyboard saves any draft changes before submitting the storyboard job.
 
 Local SQLite migration 8 allows caption render jobs alongside the single storyboard approval. Each caption job stores its base video ID, normalized edits, and the hash of the base timing file. The verified result points to the base through `parentVideoVersionId`. Workers use the base MP4 frames and replace the caption card at edited cues only. The revised export copies the base AAC track and records the corrected text with the original frame timings.
 
@@ -148,6 +150,7 @@ CREATE TABLE project_drafts (
   input_kind TEXT NOT NULL CHECK (input_kind IN ('topic','notes','script')),
   input_text TEXT NOT NULL CHECK (length(input_text) <= 20000),
   notes TEXT NOT NULL CHECK (length(notes) <= 20000),
+  explanation TEXT CHECK (length(explanation) <= 40002),
   format_source_storyboard_id TEXT REFERENCES storyboard_versions(id),
   format_beats_json TEXT,
   created_at_ms INTEGER NOT NULL,

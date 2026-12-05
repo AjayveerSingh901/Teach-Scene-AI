@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { projectIdPattern } from "./project-types.js";
+import { MAX_EXPLANATION_LENGTH, projectIdPattern, projectStages } from "./project-types.js";
 import type { DraftWrite, ProjectInput } from "./project-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
-import type { Cursor, openProjects } from "./projects.js";
+import type { LibraryOptions, openProjects } from "./projects.js";
 
 const maxBodyBytes = 256 * 1024;
 
@@ -21,7 +21,7 @@ function invalidInput(message: string): never {
 }
 
 function normalizeDraft(value: unknown) {
-  if (!isRecord(value) || Object.keys(value).some(key => !["title", "input", "notes", "formatSourceStoryboardVersionId"].includes(key))) {
+  if (!isRecord(value) || Object.keys(value).some(key => !["title", "input", "notes", "explanation", "formatSourceStoryboardVersionId"].includes(key))) {
     return invalidInput("Provide a title, input or notes for the project.");
   }
 
@@ -48,7 +48,12 @@ function normalizeDraft(value: unknown) {
   if ([...text].length > 20000 || [...notes].length > 20000) {
     throw new RequestError(422, "INPUT_TOO_LONG", "Limit the input and notes to 20,000 characters each.");
   }
+  const explanation = value.explanation;
+  if (explanation !== undefined && (typeof explanation !== "string" || [...explanation].length > MAX_EXPLANATION_LENGTH)) {
+    return invalidInput("Limit the explanation to 40,002 characters.");
+  }
   return { title: title.trim(), input: { kind, text } satisfies ProjectInput, notes,
+    ...(explanation === undefined ? {} : { explanation }),
     ...(formatId === undefined ? {} : { formatSourceStoryboardVersionId: formatId }) };
 }
 
@@ -64,6 +69,7 @@ function normalizePatch(value: unknown): { revision: number; edits: Partial<Draf
   if ("title" in fields) edits.title = normalized.title;
   if ("input" in fields) edits.input = normalized.input;
   if ("notes" in fields) edits.notes = normalized.notes;
+  if (normalized.explanation !== undefined) edits.explanation = normalized.explanation;
   if ("formatSourceStoryboardVersionId" in fields) edits.formatSourceStoryboardVersionId = normalized.formatSourceStoryboardVersionId;
   return { revision: baseDraftRevision, edits };
 }
@@ -90,14 +96,17 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-function parseCursor(value: string | null): Cursor | undefined {
+function parseCursor(value: string | null, sort: LibraryOptions["sort"] = "updated"): LibraryOptions["cursor"] {
   if (value === null) return;
   try {
-    if (!/^[\w-]{1,150}$/.test(value)) throw new Error();
-    const cursor = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
-    if (Array.isArray(cursor) && cursor.length === 2 && Number.isSafeInteger(cursor[0]) &&
-        cursor[0] >= 0 && typeof cursor[1] === "string" && projectIdPattern.test(cursor[1])) {
-      return { updatedAtMs: cursor[0], id: cursor[1] };
+    if (!/^[\w-]{1,1200}$/.test(value)) throw new Error();
+    const cursor: unknown = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (Array.isArray(cursor) && cursor.length === 2 && typeof cursor[1] === "string" && projectIdPattern.test(cursor[1])) {
+      const key: unknown = cursor[0];
+      if (sort === "title" ? typeof key === "string" && key.length <= 480 :
+          typeof key === "number" && Number.isSafeInteger(key) && key >= 0) {
+        return { value: key as string | number, id: cursor[1] };
+      }
     }
   } catch {
     // Invalid cursors use the same error as malformed pagination parameters below.
@@ -109,6 +118,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
   return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
+    const templateSettings = url.pathname === "/api/v1/template-settings";
     const formatCollection = url.pathname === "/api/v1/explainer-formats";
     const singleProject = /^\/api\/v1\/projects\/([^/]+)$/.exec(url.pathname);
     const deleteRequest = Boolean(singleProject && request.method === "DELETE");
@@ -125,6 +135,25 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     }
 
     try {
+      if (templateSettings) {
+        if (read) return write(200, JSON.stringify(store.templateSettings(accountId)));
+        if (request.method !== "PUT") {
+          response.setHeader("Allow", "GET, HEAD, PUT");
+          request.resume();
+          throw new RequestError(405, "METHOD_NOT_ALLOWED", "Use GET or PUT for template settings.");
+        }
+        if (request.headers.origin !== `http://${host}`) {
+          request.resume();
+          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change settings from the local studio.");
+        }
+        const input = await readJson(request);
+        if (!isRecord(input) || Object.keys(input).length !== 1 ||
+            (input.sourceStoryboardVersionId !== null &&
+             (typeof input.sourceStoryboardVersionId !== "string" || !projectIdPattern.test(input.sourceStoryboardVersionId)))) {
+          throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a saved template or blank format.");
+        }
+        return write(200, JSON.stringify(store.saveTemplateSettings(accountId, input.sourceStoryboardVersionId)));
+      }
       if (planning && read) {
         if (!projectIdPattern.test(planning[1]) || !store.owns(planning[1], accountId)) {
           throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
@@ -178,12 +207,27 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
           const body = await readJson(request);
-          if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.baseDraftRevision !== "number" ||
+          if (!isRecord(body) || Object.keys(body).some(key => !["baseDraftRevision", "message", "topic", "idea"].includes(key)) ||
+              typeof body.baseDraftRevision !== "number" ||
               !Number.isSafeInteger(body.baseDraftRevision) || body.baseDraftRevision < 1 || typeof body.message !== "string" ||
               !body.message.trim() || [...body.message.trim()].length > 4000) {
             throw new RequestError(422, "INVALID_PLANNING_INPUT", "Write a planning message of up to 4,000 characters.");
           }
-          const result = store.planning.enqueue(id, body.baseDraftRevision, body.message.trim(), key);
+          const topic = body.topic;
+          if (topic !== undefined && (typeof topic !== "string" || [...topic.trim()].length > 20000)) {
+            throw new RequestError(422, "INVALID_PLANNING_INPUT", "Keep the topic within 20,000 characters.");
+          }
+          const idea = body.idea;
+          let currentIdea: { title: string; explanation: string } | undefined;
+          if (idea !== undefined) {
+            if (topic !== undefined || !isRecord(idea) || Object.keys(idea).length !== 2 ||
+                typeof idea.title !== "string" || [...idea.title.trim()].length > 120 ||
+                typeof idea.explanation !== "string" || [...idea.explanation.trim()].length > MAX_EXPLANATION_LENGTH) {
+              throw new RequestError(422, "INVALID_PLANNING_INPUT", "Enter a title of up to 120 characters and a valid explanation.");
+            }
+            currentIdea = { title: idea.title.trim(), explanation: idea.explanation.trim() };
+          }
+          const result = store.planning.enqueue(id, body.baseDraftRevision, body.message.trim(), key, topic?.trim(), currentIdea);
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
@@ -245,8 +289,14 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
-        const draft = normalizeDraft(await readJson(request));
-        const result = store.create(accountId, draft, key);
+        const input = await readJson(request);
+        if (!isRecord(input)) return invalidInput("Provide a project draft.");
+        const { useDefaultFormat, ...fields } = input;
+        if (useDefaultFormat !== undefined && (useDefaultFormat !== true || "formatSourceStoryboardVersionId" in fields)) {
+          throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a template or use your default.");
+        }
+        const draft = normalizeDraft(fields);
+        const result = store.create(accountId, draft, key, useDefaultFormat === true);
         if (!result) throw new RequestError(409, "IDEMPOTENCY_KEY_REUSED", "This key was used with different project input.");
         if (result.kind === "deleted") throw new RequestError(410, "PROJECT_DELETED", "That project was deleted. Start a new explainer to create another project.");
         response.setHeader("Location", result.location);
@@ -273,8 +323,25 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
           throw new RequestError(400, "INVALID_LIMIT", "Choose a project list limit from 1 to 50.");
         }
-        const cursor = parseCursor(url.searchParams.get("cursor"));
-        return write(200, JSON.stringify(formatCollection ? store.listFormats(accountId, limit, cursor) : store.list(accountId, limit, cursor)));
+        const rawCursor = url.searchParams.get("cursor");
+        if (formatCollection) {
+          const cursor = parseCursor(rawCursor);
+          return write(200, JSON.stringify(store.listFormats(accountId, limit,
+            cursor ? { updatedAtMs: Number(cursor.value), id: cursor.id } : undefined)));
+        }
+        const search = url.searchParams.get("search")?.trim() ?? "";
+        const rawStatus = url.searchParams.get("status") ?? "";
+        const sort = url.searchParams.get("sort") ?? "updated";
+        const status = projectStages.find(value => value === rawStatus);
+        if ([...search].length > 120 || (rawStatus && !status) || (sort !== "updated" && sort !== "title")) {
+          throw new RequestError(400, "INVALID_PROJECT_FILTER", "Choose a valid status and sort order and keep the search within 120 characters.");
+        }
+        const options: LibraryOptions = { search, status: status ?? "", sort };
+        if (rawCursor !== null) {
+          const cursor = parseCursor(rawCursor, sort);
+          if (cursor) options.cursor = { value: cursor.value, id: cursor.id };
+        }
+        return write(200, JSON.stringify(store.list(accountId, limit, options)));
       }
 
       const id = url.pathname.slice(root.length + 1);

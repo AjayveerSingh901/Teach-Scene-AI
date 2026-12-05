@@ -5,7 +5,7 @@
 @tailwind utilities;
 
 :root { color-scheme: dark; }
-body { font-family: "Hanken Grotesk", sans-serif; }
+body { font-family: var(--font-ui); }
 .password-toggle {
   position: absolute;
   inset: 0 .35rem 0 auto;

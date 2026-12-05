@@ -27,8 +27,10 @@ The first implementation covers **Idea → Storyboard → Video & Share** throug
 
 | Method and route | Request | Response |
 | --- | --- | --- |
-| `POST /projects` | JSON with optional title, input, notes and formatSourceStoryboardVersionId. Requires an idempotency key. | **201** with the project. A blank project can be saved and opened immediately. |
-| `GET /projects?limit=20&cursor=…` | Optional limit from 1 to 50 and an opaque continuation cursor. | **200** with items and nextCursor, which is null at the end. Sort by updatedAt descending with ID as a tiebreaker. Summaries include id, title, updatedAt, latestReadyVideoVersionId, recentJobStatus and hasCurrentStoryboard. The boolean is true when the storyboard head uses the current draft revision. |
+| `POST /projects` | JSON with optional title, input, notes and formatSourceStoryboardVersionId. To apply the account default, send useDefaultFormat set to true and omit the explicit format. Requires an idempotency key. | **201** with the project. A replay returns the format already saved with that creation. |
+| `GET /projects?limit=20&cursor=…` | Optional limit from 1 to 50, opaque cursor, title search, status, and sort (updated or title). | **200** with items, total matching projects and nextCursor. Summaries include the current draft and render status, actual progress and failure when available, and the latest ready video ID and duration. The cursor uses the active sort order. |
+| `GET /template-settings` | Signed-in account. | **200** with defaultFormat including its source title and teaching beats, or null for blank. |
+| `PUT /template-settings` | sourceStoryboardVersionId from the account’s verified export, or null to reset. | **200** with the saved settings. The preference affects future creations that request it. |
 | `GET /projects/{projectId}` | No body. | **200** with the full project. Include recent project jobs and each job's status, including failed jobs that need attention. |
 | `DELETE /projects/{projectId}` | Same-origin request from the project owner. No body. | **204** on deletion or repeat by the owner. **404** for missing or foreign projects. **409 PROJECT_BUSY** while a storyboard or render is queued or running. Deletion hides the project and related resources and retains the local files. |
 | `PATCH /projects/{projectId}/draft` | baseDraftRevision and at least one of title, input, notes or formatSourceStoryboardVersionId. | **200** with the updated project, or **409 DRAFT_REVISION_CONFLICT** with the latest draft revision and project URL. |
@@ -62,7 +64,7 @@ The first implementation covers **Idea → Storyboard → Video & Share** throug
 }
 ```
 
-Input kinds are topic, notes, and script. A blank input can be saved. Requesting generation from a blank input returns **422 INPUT_REQUIRED**. PATCH preserves omitted fields. An empty notes string clears notes. Only a successful draft update increments draftRevision. `formatSourceStoryboardVersionId` is optional on create or patch. Omission preserves the current selection on patch. Explicit `null` clears it. The project response exposes `format` as null or an object with `sourceStoryboardVersionId` and `beats`. Job progress and video completion use independent state and do not change the editable draft revision. The UI can restore its selected tab locally and fall back to the saved project pointers.
+Input kinds are topic, notes, and script. A blank input can be saved. Requesting generation from a blank input returns **422 INPUT_REQUIRED**. PATCH preserves omitted fields. An empty notes string clears notes. The optional explanation accepts up to 40,002 characters. When present it supplies the storyboard explanation, including when explicitly empty. Older drafts continue to use input and notes until the explanation is edited. Only a successful draft update increments draftRevision. `formatSourceStoryboardVersionId` is optional on create or patch. Omission preserves the current selection on patch. Explicit `null` clears it. The project response exposes `format` as null or an object with `sourceStoryboardVersionId` and `beats`. Job progress and video completion use independent state and do not change the editable draft revision. The UI can restore its selected tab locally and fall back to the saved project pointers.
 
 For example, send `{"baseDraftRevision":1,"notes":"Use a flashlight as the example."}` to save notes. If the response is lost, fetch the project and compare the saved fields before resubmitting. After a conflict, preserve the unsaved input and let the creator apply it against the new revision.
 
@@ -71,7 +73,7 @@ For example, send `{"baseDraftRevision":1,"notes":"Use a flashlight as the examp
 | Method and route | Request | Response |
 | --- | --- | --- |
 | `GET /explainer-formats?limit=20&cursor=…` | Optional limit and cursor using the project list conventions. | **200** with items containing sourceStoryboardVersionId, title, and a bounded list of generic teaching beats, plus nextCursor. List one candidate per project with a currently verified ready video. |
-| `POST /projects/{projectId}/planning-messages` | baseDraftRevision and message. | **202** with a planning job. Its result contains the assistant message. The operation retains the user's message with its draft context. The assistantMessage result uses the same message shape as GET. |
+| `POST /projects/{projectId}/planning-messages` | baseDraftRevision, message, and optional idea with title and explanation. An empty explanation is explicit. The snapshot replaces the saved title, input, and notes for this planning job, leaving the project draft untouched. Older clients can still send topic. | **202** with a planning job. Its result contains the assistant message. The operation retains the user's message with its draft context. The assistantMessage result uses the same message shape as GET. |
 | `GET /projects/{projectId}/planning-messages` | No body. | **200** with `items` from the most recent 30 turns and `latestJob` for restoring progress. Each message has id, role, text, sourceDraftRevision and createdAt. |
 | `POST /projects/{projectId}/storyboard-jobs` | baseDraftRevision and expectedStoryboardVersionId, which may be null. | **202** with a storyboard job. |
 | `POST /projects/{projectId}/storyboard-revisions` | baseStoryboardVersionId, instruction, and optional targetSceneId from that storyboard. | **202** with a storyboard revision job. The request requires an idempotency key. |
@@ -161,6 +163,8 @@ Content-Type: application/json
   "failure": null
 }
 ```
+
+Storyboard revision jobs expose the submitted instruction and, when selected, the target scene ID in the job input. This lets the signed-in project owner resume the revision view after a reload.
 
 Job types are planning, storyboard, storyboard_revision, render, caption_render, and post_caption_draft. Common statuses are queued, running, succeeded, and failed. A render uses stages queued, narrating, timing, rendering, verifying, and ready. Render progress is null outside the render stage until ready, when it is 100. For an interrupted attempt, persisted status can return to queued while the server recovers valid checkpoints.
 

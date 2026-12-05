@@ -80,7 +80,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     (id,project_id,source_draft_revision,content_json,created_at_ms) VALUES (?,?,?,?,?)`);
   const setHead = db.prepare(`INSERT INTO storyboard_heads VALUES (?,?) ON CONFLICT(project_id)
     DO UPDATE SET storyboard_id = excluded.storyboard_id`);
-  const selectDraft = db.prepare(`SELECT title,input_kind,input_text,notes,format_json FROM project_drafts
+  const selectDraft = db.prepare(`SELECT title,input_kind,input_text,notes,explanation,format_json FROM project_drafts
     WHERE project_id = ? AND revision = ?`);
   const draftRevision = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ?");
   const insertJob = db.prepare(`INSERT INTO storyboard_jobs
@@ -98,7 +98,8 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     return {
       id: String(row.id), projectId: String(row.project_id), type: row.instruction === null ? "storyboard" : "storyboard_revision", status, stage: stage[status],
       input: { sourceDraftRevision: Number(row.source_draft_revision), expectedStoryboardVersionId: row.expected_storyboard_id as string | null,
-        mode: row.mode as StoryboardJob["input"]["mode"], ...(row.target_scene_id ? { targetSceneId: String(row.target_scene_id) } : {}) },
+        mode: row.mode as StoryboardJob["input"]["mode"], ...(row.target_scene_id ? { targetSceneId: String(row.target_scene_id) } : {}),
+        ...(typeof row.instruction === "string" ? { instruction: row.instruction } : {}) },
       result: row.result_json ? JSON.parse(String(row.result_json)) : null,
       failure: row.failure_json ? JSON.parse(String(row.failure_json)) : null,
     };
@@ -179,6 +180,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
         if (!draft) throw new Error("Missing saved idea.");
         const source: ProjectDraft = { title: String(draft.title), notes: String(draft.notes),
           input: { kind: draft.input_kind as ProjectDraft["input"]["kind"], text: String(draft.input_text) },
+          ...(typeof draft.explanation === "string" ? { explanation: draft.explanation } : {}),
           ...(draft.format_json ? { format: JSON.parse(String(draft.format_json)) } : {}) };
         const parent = input.type === "storyboard_revision" && input.input.expectedStoryboardVersionId
           ? getVersion(input.input.expectedStoryboardVersionId) : undefined;

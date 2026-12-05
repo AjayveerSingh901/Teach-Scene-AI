@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { InstagramConnection, InstagramPost, InstagramSharing } from "./instagram-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
 
-const statusText: Record<InstagramPost["status"], string> = {
+export const instagramStatusText: Record<InstagramPost["status"], string> = {
   queued: "Queued", preparing: "Preparing video", processing: "Waiting for Instagram",
   publishing: "Publishing", checking: "Checking status", published: "Published", failed: "Action needed",
 };
@@ -137,7 +137,7 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
     {posts.length > 0 && <section className="instagram-history" aria-labelledby="instagram-history-heading">
       <h4 id="instagram-history-heading">Sharing history</h4>
       <ul>{posts.map(post => <li key={post.id}>
-        <div className="video-canvas-heading"><strong>@{post.destination}</strong><span className="badge">{statusText[post.status]}</span></div>
+        <div className="video-canvas-heading"><strong>@{post.destination}</strong><span className="badge">{instagramStatusText[post.status]}</span></div>
         <time className="context" dateTime={post.createdAt}>{postTime.format(new Date(post.createdAt))}</time>
         {post.message && <p className="description">{post.message}</p>}
         {post.caption && <details><summary>View submitted caption</summary><p className="share-text">{post.caption}</p></details>}

@@ -24,6 +24,9 @@ const files = new Map([
   ["/assets/home.js", ["assets/home.js", "text/javascript; charset=utf-8"]],
   ["/assets/circuit-demo.mp4", ["assets/circuit-demo.mp4", "video/mp4"]],
   ["/assets/circuit-demo.png", ["assets/circuit-demo.png", "image/png"]],
+  ["/assets/studio-empty-illustration.jpg", ["assets/studio-empty-illustration.jpg", "image/jpeg"]],
+  ["/assets/idea-workspace.jpg", ["assets/idea-workspace.jpg", "image/jpeg"]],
+  ["/assets/idea-planning.jpg", ["assets/idea-planning.jpg", "image/jpeg"]],
   ["/assets/hanken-grotesk.woff2", ["assets/hanken-grotesk.woff2", "font/woff2"]],
   ["/assets/space-mono.woff2", ["assets/space-mono.woff2", "font/woff2"]],
   ["/assets/space-mono-bold.woff2", ["assets/space-mono-bold.woff2", "font/woff2"]],
@@ -107,10 +110,11 @@ const server = createServer((request, response) => {
   const projectId = projectPage?.[1] ?? "";
   const validProjectId = projectIdPattern.test(projectId);
   const videoRequest = path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path);
-  const projectRequest = path === "/api/v1/explainer-formats" || path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
+  const studioPage = path === "/studio" || path === "/studio/templates" || path === "/studio/settings";
+  const projectRequest = path === "/api/v1/template-settings" || path === "/api/v1/explainer-formats" || path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
     path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
   let projectUnavailable = Boolean(projectPage && !validProjectId);
-  if (validProjectId || path === "/studio" || videoRequest || projectRequest) {
+  if (validProjectId || studioPage || videoRequest || projectRequest) {
     if (!workspace || !handleVideos || !handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
     const accountId = workspace.accounts.userId(request.headers.cookie);
     if (!accountId) {
@@ -129,7 +133,7 @@ const server = createServer((request, response) => {
     }
     projectUnavailable = validProjectId && !workspace.owns(projectId, accountId);
   }
-  let asset = projectUnavailable ? unavailableProject : files.get(projectPage ? "/studio" : path);
+  let asset = projectUnavailable ? unavailableProject : files.get(projectPage || studioPage ? "/studio" : path);
   if (path === "/") {
     response.setHeader("Vary", "Cookie");
     asset = workspace?.accounts.userId(request.headers.cookie) ? signedInHome : publicHome;

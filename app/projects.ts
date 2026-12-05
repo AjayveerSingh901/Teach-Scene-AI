@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, ProjectInput, ProjectPage, ProjectSummary, TeachingBeat } from "./project-types.js";
+import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, ProjectInput, ProjectPage, ProjectListingItem, ProjectStage, TeachingBeat, TemplateSettings } from "./project-types.js";
 
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
@@ -16,6 +16,10 @@ import { accountMigration, accountStore } from "./accounts.js";
 import { captionRenderMigration, renderMigration, renderRecoveryMigration, renderStore } from "./render-store.js";
 
 export type Cursor = { updatedAtMs: number; id: string };
+export type LibraryOptions = {
+  search: string; status: ProjectStage | ""; sort: "updated" | "title";
+  cursor?: { value: string | number; id: string };
+};
 
 const migration = `
   CREATE TABLE projects (
@@ -83,7 +87,7 @@ export function openProjects() {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
     }
     if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
-    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12) throw new Error("Unsupported TeachScene AI database version.");
+    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16) throw new Error("Unsupported TeachScene AI database version.");
   });
 
   if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
@@ -104,6 +108,25 @@ export function openProjects() {
     if (db.prepare("PRAGMA user_version").get()?.user_version === 9) db.exec(postDraftMigration);
     if (db.prepare("PRAGMA user_version").get()?.user_version === 10) db.exec(postCaptionClaimMigration);
     if (db.prepare("PRAGMA user_version").get()?.user_version === 11) db.exec(instagramMigration);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 12) db.exec(`
+      CREATE TABLE template_settings (
+        owner_id TEXT PRIMARY KEY NOT NULL REFERENCES accounts(id),
+        source_storyboard_id TEXT NOT NULL REFERENCES storyboard_versions(id)
+      ) STRICT;
+      PRAGMA user_version = 13;
+    `);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 13) db.exec(`
+      ALTER TABLE planning_jobs ADD COLUMN topic TEXT CHECK (length(topic) <= 20000);
+      PRAGMA user_version = 14;
+    `);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 14) db.exec(`
+      ALTER TABLE planning_jobs ADD COLUMN idea_json TEXT CHECK (json_valid(idea_json));
+      PRAGMA user_version = 15;
+    `);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 15) db.exec(`
+      ALTER TABLE project_drafts ADD COLUMN explanation TEXT CHECK (length(explanation) <= 40002);
+      PRAGMA user_version = 16;
+    `);
   });
   const instagram = instagramStore(db, operation => transaction(db, operation));
   const postDrafts = postDraftStore(db, operation => transaction(db, operation));
@@ -123,7 +146,7 @@ export function openProjects() {
   const storyboards = storyboardStore(db, operation => transaction(db, operation));
   const renders = renderStore(db, operation => transaction(db, operation), path, storyboards.getVersion, storyboards.current);
   const selectDraft = `
-    SELECT p.id, p.updated_at_ms, d.revision, d.title, d.input_kind, d.input_text, d.notes, d.format_json,
+    SELECT p.id, p.updated_at_ms, d.revision, d.title, d.input_kind, d.input_text, d.notes, d.explanation, d.format_json,
       EXISTS (
         SELECT 1 FROM storyboard_heads head JOIN storyboard_versions board ON board.id = head.storyboard_id
         WHERE head.project_id = p.id AND board.source_draft_revision = d.revision
@@ -131,9 +154,41 @@ export function openProjects() {
     FROM projects p JOIN project_drafts d ON d.project_id = p.id AND d.revision = p.current_draft_revision
   `;
   const selectProject = db.prepare(selectDraft + " WHERE p.id = ? AND p.deleted_at_ms IS NULL");
-  const listFirst = db.prepare(selectDraft + " WHERE p.owner_id = ? AND p.deleted_at_ms IS NULL ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
-  const listAfter = db.prepare(selectDraft +
-    " WHERE p.owner_id = ? AND p.deleted_at_ms IS NULL AND (p.updated_at_ms, p.id) < (?, ?) ORDER BY p.updated_at_ms DESC, p.id DESC LIMIT ?");
+  db.function("title_key", { deterministic: true }, value => String(value).normalize("NFC").toLowerCase());
+  const libraryRows = `
+    WITH owned_drafts AS (
+      ${selectDraft}
+      WHERE p.owner_id = ? AND p.deleted_at_ms IS NULL AND instr(title_key(d.title), title_key(?)) > 0
+    ), project_states AS (
+      SELECT o.id, o.title, o.updated_at_ms, o.has_current_storyboard, title_key(o.title) AS title_key,
+        r.status AS render_status, r.stage AS render_stage, r.progress_percent, r.failure_json,
+        v.id AS video_id, v.duration_ms,
+        CASE r.status
+          WHEN 'failed' THEN 'attention'
+          WHEN 'queued' THEN 'queued'
+          WHEN 'running' THEN 'rendering'
+          ELSE CASE WHEN v.id IS NOT NULL THEN 'ready'
+            WHEN o.has_current_storyboard THEN 'storyboard' ELSE 'draft' END
+        END AS stage
+      FROM owned_drafts o
+      LEFT JOIN render_jobs r ON r.id = (
+        SELECT id FROM render_jobs WHERE project_id = o.id ORDER BY rowid DESC LIMIT 1
+      )
+      LEFT JOIN video_versions v ON v.id = (
+        SELECT version.id FROM render_jobs job JOIN video_versions version ON version.render_job_id = job.id
+        WHERE job.project_id = o.id ORDER BY job.rowid DESC LIMIT 1
+      )
+    ), matching AS (
+      SELECT *, count(*) OVER () AS total_count
+      FROM project_states WHERE ? = '' OR stage = ? OR (? = 'rendering' AND stage = 'queued')
+    )
+    SELECT * FROM matching`;
+  const listRecent = db.prepare(libraryRows + `
+    WHERE (? IS NULL OR (updated_at_ms,id) < (?,?))
+    ORDER BY updated_at_ms DESC,id DESC LIMIT ?`);
+  const listByTitle = db.prepare(libraryRows + `
+    WHERE (? IS NULL OR (title_key,id) > (?,?))
+    ORDER BY title_key,id LIMIT ?`);
   const formatCandidates = `SELECT p.id, p.updated_at_ms,
     (SELECT r.storyboard_id FROM render_jobs r JOIN video_versions v ON v.render_job_id=r.id
       WHERE r.project_id=p.id AND r.status='succeeded' ORDER BY r.rowid DESC LIMIT 1) AS storyboard_id
@@ -146,11 +201,15 @@ export function openProjects() {
   const formatSource = db.prepare(`SELECT 1 FROM render_jobs r JOIN video_versions v ON v.render_job_id=r.id
     JOIN projects p ON p.id=r.project_id WHERE r.storyboard_id=? AND p.owner_id=? AND p.deleted_at_ms IS NULL
       AND r.status='succeeded' LIMIT 1`);
+  const templatePreference = db.prepare("SELECT source_storyboard_id FROM template_settings WHERE owner_id=?");
+  const setTemplatePreference = db.prepare(`INSERT INTO template_settings VALUES (?,?) ON CONFLICT(owner_id)
+    DO UPDATE SET source_storyboard_id=excluded.source_storyboard_id`);
+  const clearTemplatePreference = db.prepare("DELETE FROM template_settings WHERE owner_id=?");
   const record = db.prepare(`SELECT request_hash, http_status, response_json, location, json_extract(response_json, '$.id') AS project_id
     FROM idempotency_records WHERE operation = 'create_project' AND scope_id = ? AND key = ?`);
   const insertProject = db.prepare("INSERT INTO projects (id, created_at_ms, updated_at_ms, owner_id) VALUES (?, ?, ?, ?)");
   const insertDraft = db.prepare(`INSERT INTO project_drafts
-    (project_id, revision, title, input_kind, input_text, notes, created_at_ms, format_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    (project_id, revision, title, input_kind, input_text, notes, created_at_ms, format_json, explanation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateProject = db.prepare(`UPDATE projects SET current_draft_revision = ?, updated_at_ms = ?
     WHERE id = ? AND current_draft_revision = ?`);
   const insertRecord = db.prepare(`INSERT INTO idempotency_records
@@ -166,6 +225,7 @@ export function openProjects() {
       draftRevision: Number(row.revision),
       input: { kind: row.input_kind as ProjectInput["kind"], text: String(row.input_text) },
       notes: String(row.notes),
+      ...(typeof row.explanation === "string" ? { explanation: row.explanation } : {}),
       format: row.format_json ? JSON.parse(String(row.format_json)) : null,
       currentStoryboardVersionId: storyboards.current(id),
       hasCurrentStoryboard: Boolean(row.has_current_storyboard),
@@ -178,21 +238,29 @@ export function openProjects() {
     };
   }
 
-  function list(accountId: string, limit: number, cursor?: Cursor): ProjectPage {
-    const rows = cursor ? listAfter.all(accountId, cursor.updatedAtMs, cursor.id, limit + 1) : listFirst.all(accountId, limit + 1);
-    const items = rows.slice(0, limit).map((row): ProjectSummary => ({
+  function list(accountId: string, limit: number, options: LibraryOptions): ProjectPage {
+    const { search, status, sort, cursor } = options;
+    const list = sort === "title" ? listByTitle : listRecent;
+    const sortKey = cursor?.value ?? null;
+    const rows = list.all(accountId, search, status, status, status, sortKey, sortKey, cursor?.id ?? null, limit + 1);
+    const items = rows.slice(0, limit).map((row): ProjectListingItem => ({
       id: String(row.id),
       title: String(row.title),
       updatedAt: new Date(Number(row.updated_at_ms)).toISOString(),
-      latestReadyVideoVersionId: renders.latestVideo(String(row.id)),
-      recentJobStatus: renders.latestJob(String(row.id))?.status ?? null,
+      latestReadyVideoVersionId: row.video_id === null ? null : String(row.video_id),
+      recentJobStatus: row.render_status as ProjectListingItem["recentJobStatus"],
       hasCurrentStoryboard: Boolean(row.has_current_storyboard),
+      stage: row.stage as ProjectListingItem["stage"],
+      renderStage: row.render_stage as ProjectListingItem["renderStage"],
+      progressPercent: row.progress_percent === null ? null : Number(row.progress_percent),
+      renderFailure: row.failure_json ? JSON.parse(String(row.failure_json)).message : null,
+      durationMs: row.duration_ms === null ? null : Number(row.duration_ms),
     }));
     const last = rows[limit - 1];
     const nextCursor = rows.length > limit
-      ? Buffer.from(JSON.stringify([last.updated_at_ms, last.id])).toString("base64url")
+      ? Buffer.from(JSON.stringify([sort === "title" ? last.title_key : last.updated_at_ms, last.id])).toString("base64url")
       : null;
-    return { items, nextCursor };
+    return { items, nextCursor, total: Number(rows[0]?.total_count ?? 0) };
   }
 
   function formatFromBoard(board: Storyboard): ExplainerFormat | null {
@@ -227,10 +295,29 @@ export function openProjects() {
     return format;
   }
 
-  function create(accountId: string, draft: DraftWrite, key: string) {
+  function templateSettings(accountId: string): TemplateSettings {
+    const source = templatePreference.get(accountId)?.source_storyboard_id;
+    const board = typeof source === "string" && formatSource.get(source, accountId) && storyboards.getVersion(source);
+    const format = board && formatFromBoard(board);
+    return { defaultFormat: board && format ? { ...format, title: board.title } : null };
+  }
+
+  function saveTemplateSettings(accountId: string, sourceId: string | null) {
+    return transaction(db, () => {
+      if (sourceId === null) clearTemplatePreference.run(accountId);
+      else {
+        resolveFormat(accountId, sourceId);
+        setTemplatePreference.run(accountId, sourceId);
+      }
+      return templateSettings(accountId);
+    });
+  }
+
+  function create(accountId: string, draft: DraftWrite, key: string, useDefaultFormat = false) {
     const { formatSourceStoryboardVersionId, ...fields } = draft;
     const requestHash = createHash("sha256").update(JSON.stringify({ ...fields,
       ...(formatSourceStoryboardVersionId ? { formatSourceStoryboardVersionId } : {}),
+      ...(useDefaultFormat ? { useDefaultFormat } : {}),
     })).digest("hex");
     return transaction(db, () => {
       const existing = record.get(accountId, key);
@@ -242,8 +329,10 @@ export function openProjects() {
       const id = randomUUID();
       const now = Date.now();
       insertProject.run(id, now, now, accountId);
-      const format = resolveFormat(accountId, draft.formatSourceStoryboardVersionId ?? null);
-      insertDraft.run(id, 1, draft.title, draft.input.kind, draft.input.text, draft.notes, now, format ? JSON.stringify(format) : null);
+      const format = useDefaultFormat
+        ? resolveFormat(accountId, templateSettings(accountId).defaultFormat?.sourceStoryboardVersionId ?? null)
+        : resolveFormat(accountId, formatSourceStoryboardVersionId ?? null);
+      insertDraft.run(id, 1, draft.title, draft.input.kind, draft.input.text, draft.notes, now, format ? JSON.stringify(format) : null, draft.explanation ?? null);
       const project = get(id);
       if (!project) throw new Error("Project draft could not be read after creation.");
       const result = { kind: "created" as const, status: 201, json: JSON.stringify(project), location: `/api/v1/projects/${id}` };
@@ -265,7 +354,7 @@ export function openProjects() {
         formatSourceStoryboardVersionId === current.format?.sourceStoryboardVersionId ? current.format :
         resolveFormat(accountId, formatSourceStoryboardVersionId);
       const next = { ...current, ...fields, format };
-      if (current.title === next.title && current.notes === next.notes &&
+      if (current.title === next.title && current.notes === next.notes && current.explanation === next.explanation &&
           current.input.kind === next.input.kind && current.input.text === next.input.text && current.format === next.format) {
         return { kind: "saved", project: current } as const;
       }
@@ -274,7 +363,7 @@ export function openProjects() {
       next.hasCurrentStoryboard = false;
       const now = Math.max(Date.now(), Date.parse(current.updatedAt) + 1);
       next.updatedAt = new Date(now).toISOString();
-      insertDraft.run(id, next.draftRevision, next.title, next.input.kind, next.input.text, next.notes, now, format ? JSON.stringify(format) : null);
+      insertDraft.run(id, next.draftRevision, next.title, next.input.kind, next.input.text, next.notes, now, format ? JSON.stringify(format) : null, next.explanation ?? null);
       if (updateProject.run(next.draftRevision, now, id, baseDraftRevision).changes !== 1) {
         throw new Error("Could not advance the current draft revision.");
       }
@@ -301,7 +390,7 @@ export function openProjects() {
     });
   }
 
-  return { get, list, listFormats, create, saveDraft, deleteProject, planning, storyboards, renders, postDrafts, instagram, accounts, recoverLocalProjects,
+  return { get, list, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, planning, storyboards, renders, postDrafts, instagram, accounts, recoverLocalProjects,
     owns: (id: string, accountId: string) => ownership.get(id, accountId)?.deleted_at_ms === null,
     close: () => db.close() };
 }

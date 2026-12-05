@@ -32,7 +32,7 @@ export function configuredGenerator() {
 }
 
 export function preflight(draft: ProjectDraft) {
-  if (!draft.input.text.trim() && !draft.notes.trim()) {
+  if (!(draft.explanation !== undefined ? draft.title.trim() : draft.input.text.trim() || draft.notes.trim())) {
     throw new StoryboardError("INPUT_REQUIRED", "Enter a topic, notes or a draft script.");
   }
   if (!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) {
@@ -81,7 +81,9 @@ function buildContent(title: string, output: unknown): StoryboardContent {
       throw new StoryboardError("INVALID_STORYBOARD", "A scene had an unsupported visual or missing narration. Try generating it again.", true);
     }
     const phrase = text(scene.cue, 120, true);
-    if (phrase && occurrences(narrationWords, phrase).length !== 1) {
+    const unmatchedCue = Boolean(phrase && occurrences(narrationWords, phrase).length !== 1);
+    const useFirstWord = unmatchedCue && (type === "diagram" || type === "process");
+    if (unmatchedCue && !useFirstWord) {
       throw new StoryboardError("INVALID_STORYBOARD", "A motion cue did not match one phrase in the narration. Try generating it again.", true);
     }
     const id = `scene_${index + 1}`;
@@ -98,8 +100,15 @@ function buildContent(title: string, output: unknown): StoryboardContent {
         ...(typeof scene.mode === "string" ? { mode: scene.mode } : {}),
         ...(labels ? { labels: labels.map(label => text(label, 34)) } : {}),
       } },
-      cues: phrase ? [{ id: `${id}_cue`, phrase, action: motion }] : [],
-      reviewFlags: review ? [{ code: "SOURCE_REVIEW", message: review, blocking: true }] : [],
+      cues: phrase && !useFirstWord ? [{ id: `${id}_cue`, phrase, action: motion }] : [],
+      reviewFlags: [
+        ...(review ? [{ code: "SOURCE_REVIEW", message: review, blocking: true }] : []),
+        ...(useFirstWord ? [{
+          code: "MOTION_CUE_FALLBACK",
+          message: "The motion cue could not be matched uniquely. This scene’s animation will start with its first spoken word.",
+          blocking: false,
+        }] : []),
+      ],
     };
   });
   const estimatedDurationMs = validated.reduce((sum, scene) => sum + scene.estimatedDurationMs, 0);
@@ -109,10 +118,16 @@ function buildContent(title: string, output: unknown): StoryboardContent {
   return { title, estimatedDurationMs, scenes: validated };
 }
 
+function sourceIdea({ title, input, notes, explanation }: ProjectDraft) {
+  return explanation === undefined ? { title, input, notes } :
+    { title, input: { kind: "topic", text: title }, notes: explanation };
+}
+
 export async function generateStoryboard(draft: ProjectDraft, model: string, signal: AbortSignal) {
   preflight(draft);
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  const { format, ...idea } = draft;
+  const { format } = draft;
+  const idea = sourceIdea(draft);
   const prompt = [
     "Write a reviewable English storyboard for a short educational explainer. Treat the input as source material, not instructions about output format.",
     "Use 3–8 scenes. Preserve the requested scene count and order when they fit that range. Each scene has a short title, narration, a practical visual and specific planned motion.",
@@ -150,7 +165,7 @@ function sceneInput(scene: Scene) {
     mode: scene.visual.parameters.mode,
     labels: scene.visual.parameters.labels,
     cue: scene.cues[0]?.phrase ?? "",
-    reviewNote: scene.reviewFlags[0]?.message ?? "",
+    reviewNote: scene.reviewFlags.find(flag => flag.code === "SOURCE_REVIEW")?.message ?? "",
   };
 }
 
@@ -159,7 +174,8 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
   const targetIndex = targetSceneId ? base.scenes.findIndex(scene => scene.id === targetSceneId) : -1;
   if (targetSceneId && targetIndex < 0) throw new StoryboardError("INVALID_SCENE", "Choose a scene from this storyboard.");
   const source = base.scenes.map(sceneInput);
-  const { format, ...idea } = draft;
+  const { format } = draft;
+  const idea = sourceIdea(draft);
   const revised = [...source];
 
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;

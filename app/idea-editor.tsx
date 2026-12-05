@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import type { Project, ProjectDraft, ProjectInput } from "./project-types.js";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { MAX_EXPLANATION_LENGTH, type Project, type ProjectDraft } from "./project-types.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
+import { EditorTraces, IdeaHeader } from "./idea-header.js";
+import { LibraryIcon } from "./library-icons.js";
 import { IdeaTools } from "./idea-tools.js";
+import { VideoWorkspace } from "./video-workspace.js";
 import { VideoPreview } from "./video-preview.js";
 import { RenderProgress, RenderScreen, useRenderApproval } from "./render-progress.js";
 import { StoryboardReview, useStoryboard } from "./storyboard-review.js";
@@ -11,27 +14,40 @@ function changedFields(base: ProjectDraft, draft: ProjectDraft): Partial<Project
   if (base.title !== draft.title) changes.title = draft.title;
   if (base.input.kind !== draft.input.kind || base.input.text !== draft.input.text) changes.input = draft.input;
   if (base.notes !== draft.notes) changes.notes = draft.notes;
+  if (base.explanation !== draft.explanation) changes.explanation = draft.explanation;
   if ((base.format?.sourceStoryboardVersionId ?? null) !== (draft.format?.sourceStoryboardVersionId ?? null)) {
     changes.format = draft.format ?? null;
   }
   return changes;
 }
 
-function fields({ title, input, notes, format }: ProjectDraft): ProjectDraft {
-  return { title, input, notes, format: format ?? null };
+function fields({ title, input, notes, explanation, format }: ProjectDraft): ProjectDraft {
+  return { title, input, notes, explanation, format: format ?? null };
 }
 
-function validate(draft: ProjectDraft) {
-  if (!draft.title.trim() || [...draft.title.trim()].length > 120) return "Enter a title with 1 to 120 characters.";
-  if ([...draft.input.text].length > 20000 || [...draft.notes].length > 20000) {
-    return "Keep the idea and additional notes within 20,000 characters each.";
-  }
-  return "";
+function topicTitle(draft: ProjectDraft) {
+  return draft.title === "Untitled video" && !draft.input.text && !draft.notes && draft.explanation === undefined ? "" : draft.title;
+}
+
+function usesTopicTitle(draft: ProjectDraft) {
+  return draft.input.kind === "topic" && draft.input.text === draft.title;
+}
+
+function explanationText(draft: ProjectDraft) {
+  if (draft.explanation !== undefined) return draft.explanation;
+  if (usesTopicTitle(draft)) return draft.notes;
+  return [draft.input.text, draft.notes].filter(Boolean).join("\n\n");
+}
+
+function ideaFields(draft: ProjectDraft, title: string, notes: string): ProjectDraft {
+  return { ...draft, title, input: { kind: "topic", text: title }, notes };
 }
 
 type Recovery = { message: string; latest?: Project };
 
-export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string; initialProject: Project }) {
+export function IdeaEditor({ projectUrl, initialProject }: {
+  projectUrl: string; initialProject: Project;
+}) {
   const [saved, setSaved] = useState(initialProject);
   const [draft, setDraft] = useState(() => fields(initialProject));
   const [saving, setSaving] = useState(false);
@@ -46,12 +62,13 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const completedVideoId = render.job?.result?.videoVersionId;
   const [latestVideoId, setLatestVideoId] = useState(initialProject.latestReadyVideoVersionId);
   const [returningToShare] = useState(() => new URLSearchParams(location.search).has("share"));
-  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && (!render.active || returningToShare));
+  const [editingExport] = useState(() => new URLSearchParams(location.search).has("edit"));
+  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && (!render.active || returningToShare || editingExport));
   const [previewMuted, setPreviewMuted] = useState(false);
-  const [showRender, setShowRender] = useState((render.active || renderFailed) && !returningToShare);
+  const [showRender, setShowRender] = useState((render.active || renderFailed) && !returningToShare && !editingExport);
   useEffect(() => {
-    if (render.active && !returningToShare) setShowRender(true);
-  }, [render.active, returningToShare]);
+    if (render.active && !returningToShare && !editingExport) setShowRender(true);
+  }, [render.active, returningToShare, editingExport]);
   useEffect(() => {
     if (completedVideoId) {
       setShowRender(false);
@@ -61,13 +78,17 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   }, [completedVideoId]);
 
   const dirty = Object.keys(changedFields(saved, draft)).length > 0;
-  const validation = validate(draft);
+  const title = topicTitle(draft);
+  const explanation = explanationText(draft);
+  const validation = [...title.trim()].length > 120 ? "Keep the topic title within 120 characters."
+    : [...explanation].length > MAX_EXPLANATION_LENGTH ? "Keep the explanation within 40,002 characters." : "";
 
-  async function save() {
-    if (inFlight.current || !dirty || validation || recovery?.latest) return;
+  async function generate() {
+    if (inFlight.current || !canGenerate) return;
     const snapshot = draft;
-    const edits = changedFields(saved, snapshot);
-    if (edits.title !== undefined) edits.title = edits.title.trim();
+    const next = draft.explanation === undefined && (usesTopicTitle(draft) || (!draft.input.text.trim() && !draft.notes.trim()))
+      ? ideaFields(draft, title.trim(), draft.notes) : { ...draft, title: title.trim() };
+    const edits = changedFields(saved, next);
     inFlight.current = true;
     setSaving(true);
     setRecovery(null);
@@ -77,7 +98,16 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
       setDraft(current => ({ ...fields(project), ...changedFields(snapshot, current) }));
     }
 
+    async function createFor(project: Project) {
+      acknowledge(project);
+      await storyboard.create(project.draftRevision, project.currentStoryboardVersionId);
+    }
+
     try {
+      if (!Object.keys(edits).length) {
+        await storyboard.create(saved.draftRevision, storyboard.currentId);
+        return;
+      }
       const project = await readApi<Project>(`${projectUrl}/draft`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -86,7 +116,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
         }),
         signal: AbortSignal.timeout(8000),
       });
-      acknowledge(project);
+      await createFor(project);
     } catch (error) {
       if (error instanceof ApiError && error.code === "DRAFT_REVISION_CONFLICT") {
         try {
@@ -94,7 +124,7 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
           // The previous save may have committed even though its response never reached this tab.
           const submittedValues = { ...fields(latest), ...edits };
           if (Object.keys(changedFields(latest, submittedValues)).length === 0) {
-            acknowledge(latest);
+            await createFor(latest);
           } else {
             setRecovery({ latest, message: "Another tab saved a newer draft. Your edits are still here." });
           }
@@ -145,12 +175,8 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
     }
   }
 
-  const status = loadingDraft ? "Loading saved idea…" : saving ? "Saving…" : recovery?.latest ? "Save conflict" :
-    recovery ? "Save failed" : dirty ? "Unsaved changes" : "Saved";
-  const needsResolvedConflict = Boolean(recovery?.latest);
-  const ideaText = draft.input.text.trim();
-  const canGenerate = !dirty && !saving && !loadingDraft && !validation && !needsResolvedConflict &&
-    Boolean(ideaText || draft.notes.trim()) && !storyboard.active && !storyboard.submitting;
+  const canGenerate = !saving && !loadingDraft && !validation && !recovery?.latest &&
+    Boolean(title.trim()) && !storyboard.active && !storyboard.submitting;
   const job = storyboard.job;
   const jobStatus = storyboard.active ? (job?.status === "queued" ? "Storyboard queued…" :
     job?.type === "storyboard_revision" ? "Revising storyboard…" : "Creating storyboard…")
@@ -188,8 +214,14 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
   const openPreview = latestVideoId && (
     <button className="button" onClick={() => setShowVideo(true)}>Video &amp; Share</button>
   );
+  function openStoryboard(id: string) {
+    setShowRender(false);
+    setShowVideo(false);
+    storyboard.review(id);
+  }
+  const stageShell = (content: ReactNode) => <VideoWorkspace>{content}</VideoWorkspace>;
   if (showRender && render.job && (render.active || renderFailed)) {
-    return <RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={latestVideoId}
+    return stageShell(<RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={latestVideoId}
       retrying={render.submitting} onRetry={() => void render.retry()}
       canReviseStoryboard={Boolean(revisableStoryboardId)}
       onRevise={() => {
@@ -206,116 +238,107 @@ export function IdeaEditor({ projectUrl, initialProject }: { projectUrl: string;
       onPreview={() => {
         setShowRender(false);
         setShowVideo(true);
-      }} />;
+      }} />);
   }
   if (showVideo && latestVideoId) {
-    return <VideoPreview projectUrl={projectUrl} latestId={latestVideoId}
+    return stageShell(<VideoPreview projectUrl={projectUrl} latestId={latestVideoId} title={saved.title}
       muted={previewMuted} onMuteChange={setPreviewMuted}
       exportBusy={render.active || render.submitting} onCaptionExport={render.track}
+      onReviewStoryboard={openStoryboard}
       onBack={() => {
         setShowVideo(false);
         if (storyboard.currentId) storyboard.review(storyboard.currentId);
       }}
-      progress={render.active || renderFailed || render.notice ? progress : null} />;
+      progress={render.active || renderFailed || render.notice ? progress : null} />);
   }
 
   if (storyboard.reviewing && storyboard.selectedId) {
-    return <>
-      {pendingNotice && <p className="notice" role="status">{pendingNotice}</p>}
-      <StoryboardReview key={storyboard.selectedId} id={storyboard.selectedId}
-        currentRevision={saved.draftRevision} currentId={storyboard.currentId}
-        busy={storyboard.active || storyboard.submitting || dirty || saving}
-        onBack={storyboard.edit} onReview={storyboard.review} onRevise={storyboard.revise}
-        approving={render.active || render.submitting || dirty || saving}
-        approvedStoryboardId={render.job?.input.storyboardVersionId}
-        onApprove={render.approve}
-        renderProgress={<>{openPreview}{progress}</>} />
-      {earlierResults}
-    </>;
+    return <StoryboardReview key={storyboard.selectedId} id={storyboard.selectedId} projectTitle={saved.title}
+      currentRevision={saved.draftRevision} currentId={storyboard.currentId} earlierIds={storyboard.earlierIds}
+      busy={storyboard.active || storyboard.submitting || dirty || saving}
+      draftDirty={dirty || saving}
+      activeRevision={storyboard.active && job?.type === "storyboard_revision" ? job : null}
+      notice={storyboard.notice || (job?.status === "failed" ? job.failure?.message : undefined)}
+      onBack={storyboard.edit} onReview={storyboard.review} onRevise={storyboard.revise}
+      approving={render.active || render.submitting || dirty || saving}
+      approvedStoryboardId={render.job?.input.storyboardVersionId}
+      onApprove={render.approve}
+      renderProgress={render.job || render.notice || openPreview ? <>{openPreview}{progress}</> : null} />;
   }
 
-  return (
-    <section className="idea-editor">
-      <p className="context">Idea</p>
-      <div className="dashboard-heading">
-        <h1>Plan your explainer</h1>
-        <p className="connection" role="status" aria-live="polite">{status}</p>
-      </div>
-      <form className="panel idea-form" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <label>
-          Project title
-          <input type="text" value={draft.title}
-            onChange={event => setDraft({ ...draft, title: event.target.value })} />
-        </label>
-        <label>
-          Start with a
-          <select value={draft.input.kind} onChange={event => {
-            const kind = event.target.value as ProjectInput["kind"];
-            setDraft({ ...draft, input: { ...draft.input, kind } });
-          }}>
-            <option value="topic">Topic</option>
-            <option value="notes">Notes</option>
-            <option value="script">Draft script</option>
-          </select>
-        </label>
-        <label>
-          {draft.input.kind === "topic" ? "Topic" : draft.input.kind === "notes" ? "Notes" : "Draft script"}
-          <textarea rows={6} value={draft.input.text} placeholder="Enter a topic or paste your text."
-            onChange={event => setDraft({ ...draft, input: { ...draft.input, text: event.target.value } })} />
-        </label>
-        <label>
-          Additional notes <span className="context">(optional)</span>
-          <textarea rows={3} value={draft.notes}
-            onChange={event => setDraft({ ...draft, notes: event.target.value })} />
-        </label>
-        {validation && <p className="notice" role="alert">{validation}</p>}
-        {recovery && (
-          <div className="save-recovery">
-            <p className="notice" role="alert">{recovery.message}</p>
-            {recovery.latest && (
-              <>
-                <details>
-                  <summary>Review the saved version</summary>
-                  <p><strong>{recovery.latest.title}</strong></p>
-                  <p>{recovery.latest.input.text || "No idea entered."}</p>
-                  {recovery.latest.notes && <p>{recovery.latest.notes}</p>}
-                </details>
-                <div className="form-actions">
-                  <button type="button" className="button" onClick={() => resolveConflict(recovery.latest!, false)}>
-                    Use saved version
-                  </button>
-                  <button type="button" className="button primary" disabled={Boolean(validation)}
-                    onClick={() => resolveConflict(recovery.latest!, true)}>Keep my edits</button>
+  return <>
+    <IdeaHeader title={title.trim() || "Untitled video"} />
+    <main className="idea-workspace">
+      <section className="idea-editor" aria-labelledby="idea-heading">
+        <div className="idea-layout">
+          <form className="idea-form" onSubmit={event => { event.preventDefault(); void generate(); }}>
+            <div className="idea-editor-top">
+              <EditorTraces />
+              <h1 id="idea-heading">Create an explainer</h1>
+            </div>
+            <div className="idea-editor-body">
+              <div className="idea-writing">
+                <label htmlFor="idea-topic-title">Topic title</label>
+                <input id="idea-topic-title" type="text" value={title} required disabled={saving}
+                  onChange={event => {
+                    const nextTitle = event.target.value;
+                    setDraft(current => current.explanation === undefined && usesTopicTitle(current)
+                      ? ideaFields(current, nextTitle, current.notes) : { ...current, title: nextTitle });
+                  }} />
+              </div>
+              <div className="idea-writing">
+                <label htmlFor="idea-main-text">What should the video explain? <span>(optional)</span></label>
+                <textarea id="idea-main-text" rows={2} value={explanation} disabled={saving}
+                  onChange={event => {
+                    const nextExplanation = event.target.value;
+                    setDraft(current => ({ ...current, explanation: nextExplanation }));
+                  }} />
+              </div>
+              {validation && <p className="notice" role="alert">{validation}</p>}
+              {recovery && (
+                <div className="save-recovery">
+                  <p className="notice" role="alert">{recovery.message}</p>
+                  {recovery.latest && (
+                    <>
+                      <details>
+                        <summary>Review the saved version</summary>
+                        <p><strong>{recovery.latest.title}</strong></p>
+                        {explanationText(recovery.latest) && <p>{explanationText(recovery.latest)}</p>}
+                      </details>
+                      <div className="form-actions">
+                        <button type="button" className="button" onClick={() => resolveConflict(recovery.latest!, false)}>
+                          Use saved version
+                        </button>
+                        <button type="button" className="button primary" disabled={Boolean(validation)}
+                          onClick={() => resolveConflict(recovery.latest!, true)}>Keep my edits</button>
+                      </div>
+                    </>
+                  )}
                 </div>
-              </>
-            )}
-          </div>
-        )}
-        {!needsResolvedConflict && (
-          <div className="form-actions">
-            <button type="submit" className="button" disabled={saving || loadingDraft || !dirty || Boolean(validation)}>
-              {saving ? "Saving…" : recovery ? "Retry save" : "Save idea"}
-            </button>
-          </div>
-        )}
-        {pendingNotice && <p className="notice" role={job?.status === "failed" ? "alert" : "status"}>{pendingNotice}</p>}
-        <div className="form-actions">
-          <button type="button" className="button primary" disabled={!canGenerate}
-            onClick={() => void storyboard.create(saved.draftRevision)}>
-            {storyboard.submitting || storyboard.active ? "Creating…" : "Create storyboard"}
-          </button>
-          {storyboard.currentId && <button type="button" className="button"
-            onClick={() => storyboard.review(storyboard.currentId!)}>Review saved storyboard</button>}
+              )}
+              {pendingNotice && <p className="notice" role={job?.status === "failed" ? "alert" : "status"}>{pendingNotice}</p>}
+            </div>
+            <div className="idea-editor-footer">
+              <div className="idea-editor-actions">
+                <button type="submit" className="button primary" disabled={!canGenerate}>
+                  {saving || storyboard.submitting || storyboard.active ? "Creating…" : "Create storyboard"}
+                  <LibraryIcon name="forward" />
+                </button>
+              </div>
+            </div>
+          </form>
+          <IdeaTools projectUrl={projectUrl} revision={saved.draftRevision} idea={{ title, explanation }} busy={saving || loadingDraft}
+            format={draft.format ?? null} onLoadDraft={loadLatestDraft} loadingDraft={loadingDraft}
+            onChoose={format => setDraft(current => ({ ...current, format }))}
+            onApply={text => setDraft(current => ({ ...current,
+              explanation: [explanationText(current), text].filter(Boolean).join("\n\n") }))} />
         </div>
-        {dirty && !saving && <p className="context">Save your changes before creating a storyboard.</p>}
-      </form>
-      <IdeaTools projectUrl={projectUrl} revision={saved.draftRevision} dirty={dirty || saving || loadingDraft}
-        format={draft.format ?? null} onLoadDraft={loadLatestDraft} loadingDraft={loadingDraft}
-        onChoose={format => setDraft(current => ({ ...current, format }))}
-        onApply={text => setDraft(current => ({ ...current, notes: [current.notes, text].filter(Boolean).join("\n\n") }))} />
-      {earlierResults}
-      {openPreview}
-      {progress}
-    </section>
-  );
+        {storyboard.currentId && <button type="button" className="button idea-saved-storyboard"
+          onClick={() => storyboard.review(storyboard.currentId!)}>Review saved storyboard</button>}
+        {earlierResults}
+        {openPreview}
+        {progress}
+      </section>
+    </main>
+  </>;
 }
