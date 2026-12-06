@@ -95,10 +95,10 @@ export function CaptionEditor({ title, version, muted, onMuteChange, onClose, on
     <section className="video-preview caption-editor delivery-caption-editor">
       <div className="dashboard-heading">
         <div>
-          <p className="context">Video &amp; Share · Step 2 of 3</p>
+          <p className="context">Video · Step 2 of 3</p>
           <h1>Edit Captions — {title}</h1>
         </div>
-        <button type="button" className="button" disabled={submitting} onClick={onClose}>Back to Video &amp; Share</button>
+        <button type="button" className="button" disabled={submitting} onClick={onClose}>Back to Video</button>
       </div>
       <p className="delivery-caption-notice"><strong>New export.</strong> Your edits keep the original narration and timing. The original video stays available.</p>
       <form onSubmit={event => void save(event)}>

@@ -1,3 +1,6 @@
+import { NarrationPicker } from "./narration-picker.js";
+import { voiceLabels, type VoicePreset } from "./render-types.js";
+import { StudioHeader } from "./studio-header.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Project } from "./project-types.js";
 import { LibraryIcon } from "./library-icons.js";
@@ -12,7 +15,7 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
     sourceDraftRevision: project.hasCurrentStoryboard ? project.draftRevision : null });
   const currentId = current.id;
   const [selectedId, setSelectedId] = useState(resumeStoryboardId ?? project.currentStoryboardVersionId);
-  const renderStatus = project.recentRenderJob?.status;
+  const renderStatus = project.recentRenderJob?.failure?.code === "RENDER_CANCELLED" ? null : project.recentRenderJob?.status;
   const [reviewing, setReviewing] = useState(Boolean(resumeStoryboardId) || project.hasCurrentStoryboard || renderStatus === "failed");
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -97,34 +100,14 @@ export function useStoryboard(projectUrl: string, project: Project, resumeStoryb
     create: (baseDraftRevision: number, expectedStoryboardVersionId: string | null) =>
       submit("storyboard-jobs", JSON.stringify({ baseDraftRevision, expectedStoryboardVersionId })),
     revise: (baseStoryboardVersionId: string, instruction: string, targetSceneId?: string) =>
-      submit("storyboard-revisions", JSON.stringify({ baseStoryboardVersionId, instruction, targetSceneId })),
+      submit("storyboard-revisions", JSON.stringify({ baseStoryboardVersionId, instruction, targetSceneId,
+        ...(baseStoryboardVersionId === currentId ? {} : { expectedCurrentStoryboardVersionId: currentId }) })),
     edit: () => setReviewing(false) };
 }
 
 function seconds(ms: number) {
   const total = Math.round(ms / 1000);
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-}
-
-function ReviewHeader({ title, onBack }: { title: string; onBack: () => void }) {
-  return <header className="board-review-header">
-    <div className="board-review-header-inner">
-      <a className="wordmark" href="/"><img src="/assets/teachscene-icon.svg" width="28" height="28" alt="" />TeachScene AI</a>
-      <nav className="board-main-nav" aria-label="Studio navigation">
-        <a className="board-my-videos" href="/studio">My Videos</a>
-        <a href="/studio/templates">Templates</a>
-        <a href="/studio/settings">Settings</a>
-      </nav>
-      <div className="board-header-project">
-        <span className="board-header-title" title={title}>{title}</span>
-        <nav aria-label="Workflow progress" className="board-workflow">
-          <button type="button" onClick={onBack}>Idea</button><span aria-hidden="true">→</span>
-          <span aria-current="step">Storyboard</span><span aria-hidden="true">→</span><span>Video &amp; Share</span>
-        </nav>
-      </div>
-      <form className="board-signout" method="post" action="/sign-out"><button type="submit">Sign out</button></form>
-    </div>
-  </header>;
 }
 
 function ReviewHistory({ board, currentId, earlierIds, revising, onReview }: {
@@ -195,11 +178,12 @@ function StoryboardScene({ scene, index, updating, changed }: {
 }
 
 export function StoryboardReview({ id, projectTitle, currentId, currentRevision, earlierIds, busy, draftDirty,
-  activeRevision, notice, onBack, onReview, onRevise, approving, approvedStoryboardId, onApprove, renderProgress }: {
+  activeRevision, notice, onBack, onReview, onRevise, approving, approvedStoryboardId, approvedVoice, onApprove, onRestart, renderProgress, editingExport, creatingStoryboard, onCreateStoryboard }: {
   id: string; projectTitle: string; currentId: string | null; currentRevision: number; earlierIds: string[]; busy: boolean; draftDirty: boolean;
   activeRevision: StoryboardJob | null; notice?: string; onBack: () => void;
   onReview: (id: string) => void; onRevise: (id: string, instruction: string, targetSceneId?: string) => void;
-  approving: boolean; approvedStoryboardId?: string; onApprove: (id: string) => void; renderProgress: ReactNode;
+  editingExport: boolean; creatingStoryboard: boolean; onCreateStoryboard: () => void;
+  approving: boolean; approvedStoryboardId?: string; approvedVoice?: VoicePreset; onApprove: (id: string, voice: VoicePreset) => void; onRestart?: () => void; renderProgress: ReactNode;
 }) {
   const [board, setBoard] = useState<Storyboard | null>(null);
   const [error, setError] = useState("");
@@ -207,6 +191,7 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
   const [instruction, setInstruction] = useState("");
   const [scope, setScope] = useState("");
   const [activeScene, setActiveScene] = useState(0);
+  const [voice, setVoice] = useState<VoicePreset | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
@@ -222,7 +207,9 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
 
   const renderFailure = board && checkStoryboardRender(board).failure;
   const isCurrent = board?.id === currentId && board?.sourceDraftRevision === currentRevision;
-  const revision = activeRevision?.input.expectedStoryboardVersionId === board?.id ? activeRevision : null;
+  const revisionBase = activeRevision?.input.revisionBaseStoryboardVersionId ?? activeRevision?.input.expectedStoryboardVersionId;
+  const revision = revisionBase === board?.id ? activeRevision : null;
+  const canRevise = isCurrent || (editingExport && board?.sourceDraftRevision === currentRevision);
   const target = revision?.input.targetSceneId;
   const targetIndex = board?.scenes.findIndex(scene => scene.id === target) ?? -1;
   const updating = targetIndex >= 0 ? `Updating Scene ${targetIndex + 1}…` : "Updating storyboard…";
@@ -231,11 +218,11 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
     : board && !isCurrent ? "This is an earlier storyboard. Open the current version to generate video."
       : draftDirty ? "Save the latest idea before generating video."
         : renderFailure?.message;
-  const canApprove = isCurrent && !busy && !approving && !approved && !renderFailure;
+  const canApprove = isCurrent && !busy && !approving && !renderFailure && (Boolean(onRestart) || (!approved && voice !== null));
   const revisedScope = revision ? target ?? "" : scope;
 
   return <>
-    <ReviewHeader title={projectTitle} onBack={onBack} />
+    <StudioHeader title={projectTitle} step="Storyboard" onIdea={onBack} />
     <main className="storyboard-review">
       {error ? <div className="board-panel"><p role="alert">{error}</p>
         <button type="button" className="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
@@ -251,12 +238,18 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
             </div>
             <ReviewHistory board={board} currentId={currentId} earlierIds={earlierIds} revising={Boolean(revision)} onReview={onReview} />
           </div>
+          {isCurrent && (approved && approvedVoice ? <p className="board-voice-picker">Narrator: {voiceLabels[approvedVoice]}</p> :
+            !approved && <NarrationPicker value={voice} onChange={setVoice} disabled={busy || approving} />)}
           <div className="board-actionbar">
             <div className="board-actions">
               <button type="button" className="button primary" disabled={!canApprove}
                 aria-describedby={blockReason ? "board-block-reason" : undefined}
-                onClick={() => { if (canApprove) onApprove(board.id); }}>
-                <LibraryIcon name="movie" />{approved ? "Video approved" : "Generate video"}
+                onClick={() => {
+                  if (!canApprove) return;
+                  if (onRestart) onRestart();
+                  else if (voice) onApprove(board.id, voice);
+                }}>
+                <LibraryIcon name="movie" />{onRestart ? "Render again" : approved ? "Video approved" : "Approve & generate video"}
               </button>
               <button type="button" className="button" onClick={onBack}><LibraryIcon name="back" />Back to idea</button>
             </div>
@@ -286,13 +279,13 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
               changed={board.changedSceneIds.includes(scene.id)} />)}
           </section>
         </section>
-        {isCurrent && <aside className="board-revision board-panel" aria-labelledby="board-revision-heading">
+        {(isCurrent || editingExport) && <aside className="board-revision board-panel" aria-labelledby="board-revision-heading">
           <h2 id="board-revision-heading"><LibraryIcon name="edit" />Request a revision</h2>
           {revision ? <div className="board-revision-state" role="status">
             <LibraryIcon name="sync" /><div><strong>{updating}</strong>
               <p>Video generation will unlock once the revision completes.</p></div>
           </div> : <p className="board-revision-description">Adjust pacing, narration tone, or visual focus before generating your video.</p>}
-          <form onSubmit={event => {
+          {canRevise && <form onSubmit={event => {
             event.preventDefault();
             if (!busy && instruction.trim()) onRevise(board.id, instruction.trim(), scope || undefined);
           }}>
@@ -309,7 +302,13 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
             <button type="submit" className="button primary" disabled={!instruction.trim() || busy}>
               <LibraryIcon name="sync" />{revision ? "Creating revision…" : "Create revision"}
             </button>
-          </form>
+          </form>}
+          {editingExport && <div className="board-fresh-storyboard">
+            {!canRevise && <p className="board-revision-description">This export uses an earlier saved idea. Create a new storyboard from the latest idea.</p>}
+            <button type="button" className="button" disabled={busy || approving} onClick={onCreateStoryboard}>
+              <LibraryIcon name="storyboard" />{creatingStoryboard ? "Creating storyboard..." : "Create new storyboard"}
+            </button>
+          </div>}
         </aside>}
       </div>}
     </main>

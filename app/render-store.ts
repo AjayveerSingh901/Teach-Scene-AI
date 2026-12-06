@@ -6,7 +6,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { checkStoryboardRender } from "./storyboard-render.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { Storyboard } from "./storyboard-types.js";
-import type { CaptionEdit, RenderJob, RenderStage, VideoPage, VideoVersion } from "./render-types.js";
+import { narrationSettings } from "./narration-voices.js";
+import { voiceLabels } from "./render-types.js";
+import type { CaptionEdit, RenderJob, RenderStage, VideoPage, VideoVersion, VoicePreset } from "./render-types.js";
 
 export const renderMigration = `
   CREATE TABLE render_jobs (
@@ -79,6 +81,24 @@ export const captionRenderMigration = `
   PRAGMA user_version = 8;
 `;
 
+export const narrationVoiceMigration = `
+  ALTER TABLE render_jobs ADD COLUMN voice_preset TEXT NOT NULL DEFAULT 'windows' CHECK (voice_preset IN ('windows','sarah','george'));
+  ALTER TABLE render_jobs ADD COLUMN voice_settings_json TEXT
+    CHECK ((voice_settings_json IS NULL AND voice_preset = 'windows') OR
+      (voice_settings_json IS NOT NULL AND json_valid(voice_settings_json) AND voice_preset <> 'windows'));
+  PRAGMA user_version = 17;
+`;
+
+export const rerenderMigration = `
+  ALTER TABLE render_jobs ADD COLUMN rerender_source_video_id TEXT REFERENCES video_versions(id)
+    CHECK (rerender_source_video_id IS NULL OR base_video_id IS NULL);
+  DROP INDEX one_approval_per_storyboard;
+  CREATE UNIQUE INDEX one_approval_per_storyboard ON render_jobs(project_id,storyboard_id)
+    WHERE base_video_id IS NULL AND rerender_source_video_id IS NULL;
+  ALTER TABLE storyboard_jobs ADD COLUMN revision_base_id TEXT REFERENCES storyboard_versions(id);
+  PRAGMA user_version = 18;
+`;
+
 function renderFailure(failure: RenderJob["failure"]): RenderJob["failure"] {
   if (failure?.code === "RENDER_FAILED" || failure?.code === "RENDER_INTERRUPTED") return { ...failure, retryable: true };
   return failure;
@@ -90,7 +110,7 @@ function renderInput(board: Storyboard) {
   return result.input;
 }
 
-type Report = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; durationOutsideRange?: boolean; ready?: {
+type Report = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; narrationFailed?: boolean; durationOutsideRange?: boolean; ready?: {
   durationMs: number; width: number; height: number; fps: number; bytes: number; sha256: string;
 }};
 
@@ -102,11 +122,11 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
   const pendingRevision = db.prepare(`SELECT 1 FROM storyboard_jobs
     WHERE project_id = ? AND expected_storyboard_id = ? AND source_draft_revision = ?
       AND instruction IS NOT NULL AND status IN ('queued','running') LIMIT 1`);
-  const byVersion = db.prepare("SELECT id FROM render_jobs WHERE project_id = ? AND storyboard_id = ? AND base_video_id IS NULL");
+  const byVersion = db.prepare("SELECT id, voice_preset FROM render_jobs WHERE project_id = ? AND storyboard_id = ? AND base_video_id IS NULL AND rerender_source_video_id IS NULL");
   const lookup = db.prepare("SELECT id FROM video_versions WHERE render_job_id = ?");
   const latestVideo = db.prepare(`SELECT v.id FROM video_versions v JOIN render_jobs r ON r.id = v.render_job_id
     WHERE r.project_id = ? ORDER BY r.rowid DESC LIMIT 1`);
-  const videoQuery = `SELECT v.*, r.project_id, r.storyboard_id, r.approved_at_ms, r.base_video_id
+  const videoQuery = `SELECT v.*, r.project_id, r.storyboard_id, r.approved_at_ms, r.base_video_id, r.voice_preset, r.voice_settings_json
     FROM video_versions v JOIN render_jobs r ON r.id = v.render_job_id`;
   const videoDetail = db.prepare(videoQuery + " WHERE v.id = ?");
   const videoIntent = db.prepare(`SELECT r.rowid AS intent FROM video_versions v
@@ -114,17 +134,22 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
   const videosForProject = db.prepare(videoQuery +
     " WHERE r.project_id = ? AND (? IS NULL OR r.rowid < ?) ORDER BY r.rowid DESC LIMIT ?");
   const project = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ? AND deleted_at_ms IS NULL");
-  const insert = db.prepare(`INSERT INTO render_jobs (id,project_id,storyboard_id,status,stage,approved_at_ms)
-    VALUES (?,?,?,'queued','queued',?)`);
-  const insertCaption = db.prepare(`INSERT INTO render_jobs
-    (id,project_id,storyboard_id,status,stage,approved_at_ms,base_video_id,caption_input_json)
+  const insert = db.prepare(`INSERT INTO render_jobs (id,project_id,storyboard_id,status,stage,approved_at_ms,voice_preset,voice_settings_json)
     VALUES (?,?,?,'queued','queued',?,?,?)`);
+  const insertRerender = db.prepare(`INSERT INTO render_jobs
+    (id,project_id,storyboard_id,status,stage,approved_at_ms,voice_preset,voice_settings_json,rerender_source_video_id)
+    VALUES (?,?,?,'queued','queued',?,?,?,?)`);
+  const insertCaption = db.prepare(`INSERT INTO render_jobs
+    (id,project_id,storyboard_id,status,stage,approved_at_ms,base_video_id,caption_input_json,voice_preset,voice_settings_json)
+    VALUES (?,?,?,'queued','queued',?,?,?,?,?)`);
   const keyed = db.prepare(`SELECT request_hash,response_json,location FROM idempotency_records
     WHERE operation=? AND scope_id=? AND key=?`);
   const saveKey = db.prepare(`INSERT INTO idempotency_records
     (operation,scope_id,key,request_hash,http_status,response_json,location,created_at_ms)
     VALUES (?,?,?,?,202,?,?,?)`);
   const anotherActive = db.prepare("SELECT 1 FROM render_jobs WHERE project_id=? AND status IN ('queued','running') LIMIT 1");
+  const stopJob = db.prepare(`UPDATE render_jobs SET status='failed',failure_json=?,progress_percent=NULL,claim_token=NULL,lease_until_ms=NULL
+    WHERE id=? AND status IN ('queued','running')`);
   const archiveFailure = db.prepare(`INSERT INTO render_attempt_failures (job_id,attempt,stage,failure_json,recorded_at_ms)
     SELECT id,attempt,stage,failure_json,? FROM render_jobs WHERE id=?`);
   const requeue = db.prepare(`UPDATE render_jobs SET status='queued',stage='queued',progress_percent=NULL,
@@ -150,8 +175,9 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     return {
       id, projectId: String(row.project_id), type: row.base_video_id ? "caption_render" : "render", attempt: Number(row.attempt), status: row.status as RenderJob["status"],
       stage: row.stage as RenderStage, progressPercent: row.progress_percent as number | null,
-      input: { storyboardVersionId: String(row.storyboard_id), voicePreset: "windows",
+      input: { storyboardVersionId: String(row.storyboard_id), voicePreset: row.voice_preset as VoicePreset,
         ...(row.base_video_id ? { baseVideoVersionId: String(row.base_video_id) } : {}),
+        ...(row.rerender_source_video_id ? { sourceVideoVersionId: String(row.rerender_source_video_id) } : {}),
       },
       result: video ? { videoVersionId: String(video.id), becameLatestReady: true } : null,
       failure: renderFailure(row.failure_json ? JSON.parse(String(row.failure_json)) : null),
@@ -165,7 +191,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       id, projectId: String(row.project_id), storyboardVersionId: String(row.storyboard_id),
       renderJobId: String(row.render_job_id), parentVideoVersionId: row.base_video_id ? String(row.base_video_id) : null,
       durationMs: Number(row.duration_ms), width: Number(row.width), height: Number(row.height),
-      fps: Number(row.fps), bytes: Number(row.byte_count),
+      voicePreset: row.voice_preset as VoicePreset, fps: Number(row.fps), bytes: Number(row.byte_count),
       approvedAt: new Date(Number(row.approved_at_ms)).toISOString(),
       mimeType: "video/mp4", streamUrl: `${url}/stream`, downloadUrl: `${url}/download`,
     };
@@ -173,7 +199,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
 
   function getVideo(id: string) {
     const row = videoDetail.get(id);
-    if (row) return { video: videoMetadata(row), fileKey: String(row.file_key), sha256: String(row.sha256) };
+    if (row) return { video: videoMetadata(row), fileKey: String(row.file_key), sha256: String(row.sha256), narration: row.voice_settings_json as string | null };
   }
 
   function listVideos(projectId: string, limit: number, cursor: string | null): VideoPage | undefined {
@@ -185,8 +211,8 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };
   }
 
-  function enqueue(projectId: string, storyboardId: string, key: string) {
-    const hash = createHash("sha256").update(JSON.stringify({ storyboardVersionId: storyboardId })).digest("hex");
+  function enqueue(projectId: string, storyboardId: string, key: string, requestedVoice?: VoicePreset) {
+    const hash = createHash("sha256").update(JSON.stringify({ storyboardVersionId: storyboardId, voicePreset: requestedVoice })).digest("hex");
     return transaction(() => {
       const record = keyed.get("approve_render", projectId, key);
       if (record) {
@@ -204,6 +230,9 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const board = getBoard(storyboardId);
       if (!board || board.projectId !== projectId) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
       const existing = byVersion.get(projectId, storyboardId);
+      if (existing && requestedVoice !== undefined && existing.voice_preset !== requestedVoice) {
+        throw new StoryboardError("RENDER_VOICE_CONFLICT", "This storyboard already has an approved voice. Create a new storyboard revision to use another voice.");
+      }
       if (!existing) {
         if (currentBoard(projectId) !== storyboardId || row.current_draft_revision !== board.sourceDraftRevision) {
           throw new StoryboardError("STORYBOARD_VERSION_CONFLICT", "Review the current storyboard before approving it.");
@@ -211,14 +240,55 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         if (pendingRevision.get(projectId, storyboardId, board.sourceDraftRevision)) {
           throw new StoryboardError("STORYBOARD_REVISION_PENDING_CONFLICT", "Wait for the storyboard revision to finish before generating a video.");
         }
+        if (anotherActive.get(projectId)) {
+          throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish before starting another one.");
+        }
         renderInput(board);
       }
       const id = existing ? String(existing.id) : randomUUID();
       const now = Date.now();
-      if (!existing) insert.run(id, projectId, storyboardId, now);
+      if (!existing) {
+        const voice = requestedVoice ?? "windows";
+        const settings = narrationSettings(voice);
+        if (voice !== "windows" && !settings) {
+          throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure ElevenLabs or choose the Windows narrator.");
+        }
+        insert.run(id, projectId, storyboardId, now, voice, settings ? JSON.stringify(settings) : null);
+      }
       const response = { json: JSON.stringify(get(id)), location: `/api/v1/jobs/${id}` };
       saveKey.run("approve_render", projectId, key, hash, response.json, response.location, now);
       return response;
+    });
+  }
+
+  function enqueueRerender(projectId: string, sourceVideoId: string, key: string) {
+    const hash = createHash("sha256").update(JSON.stringify({ sourceVideoVersionId: sourceVideoId })).digest("hex");
+    return transaction(() => {
+      const prior = keyed.get("rerender", projectId, key);
+      if (prior) {
+        if (prior.request_hash !== hash) throw new StoryboardError("IDEMPOTENCY_KEY_REUSED", "This key was used for another export.");
+        return { json: String(prior.response_json), location: String(prior.location) };
+      }
+      const source = getVideo(sourceVideoId);
+      if (!source || source.video.projectId !== projectId || !project.get(projectId)) {
+        throw new StoryboardError("VERSION_NOT_FOUND", "This video version could not be found.");
+      }
+      if (anotherActive.get(projectId)) {
+        throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish before starting another one.");
+      }
+      const storyboardId = source.video.storyboardVersionId;
+      const board = getBoard(storyboardId);
+      if (!board) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
+      renderInput(board);
+      if (source.narration && !process.env.ELEVENLABS_API_KEY?.trim()) {
+        throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure ElevenLabs to use this export’s narrator.");
+      }
+      const id = randomUUID();
+      const now = Date.now();
+      insertRerender.run(id, projectId, storyboardId, now, source.video.voicePreset, source.narration, sourceVideoId);
+      const result = { json: JSON.stringify(get(id)), location: "/api/v1/jobs/" + id };
+      saveKey.run("rerender", projectId, key, hash, result.json, result.location, now);
+      return result;
     });
   }
 
@@ -242,10 +312,35 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       }
       const id = randomUUID();
       const now = Date.now();
-      insertCaption.run(id, base.video.projectId, base.video.storyboardVersionId, now, baseVideoId, JSON.stringify({ edits, timelineHash }));
+      insertCaption.run(id, base.video.projectId, base.video.storyboardVersionId, now, baseVideoId, JSON.stringify({ edits, timelineHash }), base.video.voicePreset, base.narration);
       const response = { json: JSON.stringify(get(id)), location: "/api/v1/jobs/" + id };
       saveKey.run("caption_render", baseVideoId, key, hash, response.json, response.location, now);
       return response;
+    });
+  }
+
+  function cancel(jobId: string, expectedAttempt: number, key: string) {
+    const hash = createHash("sha256").update(JSON.stringify({ expectedAttempt })).digest("hex");
+    return transaction(() => {
+      const row = getJobRow.get(jobId);
+      if (!row || !project.get(row.project_id)) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
+      const prior = keyed.get("cancel_render", jobId, key);
+      if (prior) {
+        if (prior.request_hash !== hash) throw new StoryboardError("IDEMPOTENCY_KEY_REUSED", "This key was used for a different render attempt.");
+        return { json: String(prior.response_json), location: String(prior.location) };
+      }
+      const job = get(jobId)!;
+      if (job.attempt !== expectedAttempt || (job.status !== "queued" && job.status !== "running" && job.failure?.code !== "RENDER_CANCELLED")) {
+        throw new StoryboardError("RENDER_CANCEL_CONFLICT", "This attempt is no longer active. Check the latest render status.");
+      }
+      if (job.status === "queued" || job.status === "running") {
+        stopJob.run(JSON.stringify({
+          code: "RENDER_CANCELLED", message: "Rendering was cancelled. Your storyboard is still saved.", retryable: true,
+        }), jobId);
+      }
+      const result = { json: JSON.stringify(get(jobId)), location: "/api/v1/jobs/" + jobId };
+      saveKey.run("cancel_render", jobId, key, hash, result.json, result.location, Date.now());
+      return result;
     });
   }
 
@@ -274,12 +369,17 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
 
   function start() {
     let stopped = false;
-    let current: { id: string; token: string; child: ChildProcess } | undefined;
+    let current: { id: string; token: string; child: ChildProcess; stoppingSince?: number } | undefined;
     const interrupted = JSON.stringify({ code: "RENDER_INTERRUPTED", message: "Rendering was interrupted. The approved storyboard is still available.", retryable: true });
     const timer = setInterval(() => {
       try {
         if (current) {
-          if (heartbeat.run(Date.now() + 30000, current.id, current.token).changes !== 1) current.child.kill();
+          const now = Date.now();
+          if (heartbeat.run(now + 30000, current.id, current.token).changes === 1) return;
+          if (current.stoppingSince === undefined) {
+            current.stoppingSince = now;
+            if (current.child.connected) current.child.send({ cancel: true }, () => {});
+          } else if (now - current.stoppingSince >= 5000) current.child.kill();
           return;
         }
         tick();
@@ -299,11 +399,12 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const key = `${id}/${token}`;
       const directory = join(mediaRoot, key);
 
-      function fail(durationOutsideRange = false) {
+      function fail(durationOutsideRange = false, narrationFailed = false) {
         if (stopped) return;
         const failure = durationOutsideRange
           ? { code: "NARRATION_DURATION_OUT_OF_RANGE", message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again." }
-          : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
+          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${voiceLabels[row.voice_preset as VoicePreset]}. Check ElevenLabs access or quota and retry.` }
+            : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
         failed.run(JSON.stringify({ ...failure, retryable: !durationOutsideRange }), id, token);
       }
 
@@ -313,7 +414,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         if (row.base_video_id ? !base : !board) throw new Error("Missing approved render input.");
         const input = base
           ? { caption: { ...JSON.parse(String(row.caption_input_json)), mediaRoot, fileKey: base.fileKey, sha256: base.sha256 } }
-          : { storyboard: renderInput(board!) };
+          : { storyboard: renderInput(board!), narration: row.voice_settings_json ? JSON.parse(String(row.voice_settings_json)) : null };
         const child = fork(new URL("../prototype/render-worker.mjs", import.meta.url), [], {
           execArgv: [], stdio: ["ignore", "inherit", "inherit", "ipc"], windowsHide: true,
         });
@@ -326,7 +427,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         child.on("message", (message: Report) => {
           if (stopped) return;
           try {
-            if (message.failed) { fail(message.durationOutsideRange); return; }
+            if (message.failed) { fail(message.durationOutsideRange, message.narrationFailed); return; }
             if (message.stage) progress.run(message.stage, message.progressPercent ?? null, id, token);
             if (!message.ready) return;
             const info = message.ready;
@@ -357,7 +458,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
   }
 
   return {
-    enqueue, enqueueCaption, captionReplay, retry, get, start, mediaRoot, getVideo, listVideos,
+    enqueue, enqueueRerender, enqueueCaption, captionReplay, cancel, retry, get, start, mediaRoot, getVideo, listVideos,
     latestJob: (projectId: string) => { const row = latestJob.get(projectId); return row ? get(String(row.id)) : undefined; },
     latestVideo: (projectId: string) => latestVideo.get(projectId)?.id as string | undefined ?? null,
   };

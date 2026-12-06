@@ -1,3 +1,5 @@
+import {EclipseGraphic} from "./eclipse-video.jsx";
+import {BrakingGraphic} from "./braking-video.jsx";
 import React from 'react';
 import {CaptionCard} from './caption-video.jsx';
 import {AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame} from 'remotion';
@@ -65,14 +67,22 @@ function WaterCycle({stage, elapsed, motion}) {
   );
 }
 
+const labelInset = {horizontal: 68, vertical: 46};
+const diagramInset = {horizontal: 58, vertical: 58};
+const slideClearance = 16;
+
 const waterStages = [/^evaporation\b/i, /^condensation\b/i, /^precipitation\b/i, /^collection\b/i];
 
 function TeachingGraphic({timeline, scene, index, elapsed, waterStage, motion, labelTargets}) {
   const emphasis = motion.progress;
   const visibleCue = scene.cue && scene.cue.toLowerCase() !== scene.title.toLowerCase() ? scene.cue : null;
+  if (scene.visualType === "braking-distance") return <BrakingGraphic phase={scene.brakingPhase}
+    elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
+  if (scene.visualType === "solar-eclipse") return <EclipseGraphic phase={scene.eclipsePhase}
+    elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
   if (waterStage >= 0) return <WaterCycle stage={waterStage} elapsed={elapsed} motion={motion} />;
   if (scene.labels) return (
-    <div style={{position: 'absolute', inset: '46px 68px', display: 'flex', flexDirection: 'column', justifyContent: 'center', ...motion.style}}>
+    <div style={{position: 'absolute', inset: labelInset.vertical + 'px ' + labelInset.horizontal + 'px', display: 'flex', flexDirection: 'column', justifyContent: 'center', ...motion.style}}>
       {scene.labels.map((label, i) => {
         const highlight = labelTargets.size ? elapsed >= 0 && labelTargets.has(i) :
           motion.effect !== 'hold' && elapsed >= i * 6;
@@ -86,7 +96,7 @@ function TeachingGraphic({timeline, scene, index, elapsed, waterStage, motion, l
   );
 
   return (
-    <div style={{position: 'absolute', inset: 58, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 42, ...motion.style}}>
+    <div style={{position: 'absolute', inset: diagramInset.horizontal, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 42, ...motion.style}}>
       {scene.visualType === 'process' ? (
         <>
           <div style={{display: 'flex', alignItems: 'center', gap: 13}}>
@@ -118,8 +128,13 @@ export function CustomExplainer({timeline}) {
   if (!scene) return null;
   const caption = scene.captions.find(item => frame >= item.startFrame && frame < item.endFrame);
   const elapsed = frame - scene.cueFrame;
-  const motion = approvedMotion(scene, elapsed);
-  const waterStage = /water cycle/i.test(timeline.title) ? waterStages.findIndex(stage => stage.test(scene.title)) : -1;
+  const supportsWaterStage = scene.visualType === "diagram" || scene.visualType === "process";
+  const waterStage = supportsWaterStage && /water cycle/i.test(timeline.title)
+    ? waterStages.findIndex(stage => stage.test(scene.title)) : -1;
+  const inset = scene.labels ? labelInset : diagramInset;
+  const motion = approvedMotion(scene, elapsed, waterStage >= 0 ? undefined : {
+    horizontal: inset.horizontal - slideClearance, vertical: inset.vertical - slideClearance,
+  });
   const labelTargets = highlightTargets(motion.targetText, (scene.labels ?? []).map((label, i) => [
     label, ['first', 'second', 'third', 'fourth'][i] + ' label', 'label ' + (i + 1),
   ]));

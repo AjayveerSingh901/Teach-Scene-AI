@@ -26,7 +26,7 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
   const [reload, setReload] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const leavingForInstagram = useRef(false);
+  const leaving = useRef(false);
   const instagramCaptionKey = `teachscene:instagram-caption:${version.id}`;
   const lifetime = useRef<AbortController | null>(null);
   const suggestionKey = useRef<string | null>(null);
@@ -37,7 +37,7 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    heading.current?.focus();
+    heading.current?.focus({ preventScroll: true });
     return () => controller.abort();
   }, []);
 
@@ -69,7 +69,7 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
 
   useEffect(() => {
     if (!dirty || !saved) return;
-    const warn = (event: BeforeUnloadEvent) => { if (!leavingForInstagram.current) event.preventDefault(); };
+    const warn = (event: BeforeUnloadEvent) => { if (!leaving.current) event.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, saved]);
@@ -171,10 +171,11 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
       <button type="button" className="button" disabled={saving} onClick={() => {
         if (dirty && !window.confirm("Discard your unsaved post caption edits?")) return;
         if (saved) clearCaptionRecovery(instagramCaptionKey);
+        leaving.current = true;
         onClose();
-      }}>Back to sharing</button>
+      }}>Back to Video</button>
     </div>
-    <p className="description">Save or copy a caption for manual sharing. The video's on-screen captions stay as rendered.</p>
+    <p className="description">Write a caption for the selected export, then copy it or review your Reel.</p>
     {error && <p className="notice" role="alert">{error}</p>}
     {!saved && (error ? <button type="button" className="button" onClick={() => setReload(value => value + 1)}>Reload draft</button>
       : <p role="status">Loading post draft…</p>)}
@@ -225,7 +226,7 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
         } else if (saved) {
           clearCaptionRecovery(instagramCaptionKey);
         }
-        leavingForInstagram.current = true;
+        leaving.current = true;
       }} />
   </section>;
 }

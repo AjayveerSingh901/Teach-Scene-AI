@@ -13,7 +13,7 @@ import { postCaptionClaimMigration, postDraftMigration, postDraftStore } from ".
 import type { Storyboard } from "./storyboard-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { accountMigration, accountStore } from "./accounts.js";
-import { captionRenderMigration, renderMigration, renderRecoveryMigration, renderStore } from "./render-store.js";
+import { captionRenderMigration, narrationVoiceMigration, renderMigration, renderRecoveryMigration, renderStore, rerenderMigration } from "./render-store.js";
 
 export type Cursor = { updatedAtMs: number; id: string };
 export type LibraryOptions = {
@@ -87,7 +87,7 @@ export function openProjects() {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
     }
     if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
-    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16) throw new Error("Unsupported TeachScene AI database version.");
+    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16 && row?.user_version !== 17 && row?.user_version !== 18) throw new Error("Unsupported TeachScene AI database version.");
   });
 
   if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
@@ -127,6 +127,8 @@ export function openProjects() {
       ALTER TABLE project_drafts ADD COLUMN explanation TEXT CHECK (length(explanation) <= 40002);
       PRAGMA user_version = 16;
     `);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 16) db.exec(narrationVoiceMigration);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 17) db.exec(rerenderMigration);
   });
   const instagram = instagramStore(db, operation => transaction(db, operation));
   const postDrafts = postDraftStore(db, operation => transaction(db, operation));
@@ -163,12 +165,13 @@ export function openProjects() {
       SELECT o.id, o.title, o.updated_at_ms, o.has_current_storyboard, title_key(o.title) AS title_key,
         r.status AS render_status, r.stage AS render_stage, r.progress_percent, r.failure_json,
         v.id AS video_id, v.duration_ms,
-        CASE r.status
-          WHEN 'failed' THEN 'attention'
-          WHEN 'queued' THEN 'queued'
-          WHEN 'running' THEN 'rendering'
-          ELSE CASE WHEN v.id IS NOT NULL THEN 'ready'
-            WHEN o.has_current_storyboard THEN 'storyboard' ELSE 'draft' END
+        CASE
+          WHEN r.status = 'failed' AND json_extract(COALESCE(r.failure_json, '{}'), '$.code') IS NOT 'RENDER_CANCELLED' THEN 'attention'
+          WHEN r.status = 'queued' THEN 'queued'
+          WHEN r.status = 'running' THEN 'rendering'
+          WHEN v.id IS NOT NULL THEN 'ready'
+          WHEN o.has_current_storyboard THEN 'storyboard'
+          ELSE 'draft'
         END AS stage
       FROM owned_drafts o
       LEFT JOIN render_jobs r ON r.id = (
@@ -219,6 +222,8 @@ export function openProjects() {
   function get(id: string): Project | undefined {
     const row = selectProject.get(id);
     if (!row) return;
+    const format = row.format_json ? JSON.parse(String(row.format_json)) as ExplainerFormat : null;
+    if (format && !format.title) format.title = storyboards.getVersion(format.sourceStoryboardVersionId)?.title;
     return {
       id: String(row.id),
       title: String(row.title),
@@ -226,7 +231,7 @@ export function openProjects() {
       input: { kind: row.input_kind as ProjectInput["kind"], text: String(row.input_text) },
       notes: String(row.notes),
       ...(typeof row.explanation === "string" ? { explanation: row.explanation } : {}),
-      format: row.format_json ? JSON.parse(String(row.format_json)) : null,
+      format,
       currentStoryboardVersionId: storyboards.current(id),
       hasCurrentStoryboard: Boolean(row.has_current_storyboard),
       latestReadyVideoVersionId: renders.latestVideo(id),
@@ -291,8 +296,8 @@ export function openProjects() {
     if (sourceId === null) return null;
     const board = formatSource.get(sourceId, accountId) && storyboards.getVersion(sourceId);
     const format = board && formatFromBoard(board);
-    if (!format) throw new StoryboardError("INVALID_FORMAT_SOURCE", "Choose a format from one of your ready videos.");
-    return format;
+    if (!board || !format) throw new StoryboardError("INVALID_FORMAT_SOURCE", "Choose a format from one of your ready videos.");
+    return { ...format, title: board.title };
   }
 
   function templateSettings(accountId: string): TemplateSettings {

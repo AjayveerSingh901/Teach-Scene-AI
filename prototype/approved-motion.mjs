@@ -33,7 +33,7 @@ function slideOffset(description) {
   return [-94, 0];
 }
 
-export function approvedMotion(scene, elapsed) {
+export function approvedMotion(scene, elapsed, slideLimits) {
   const action = matchEffect(scene.cueAction);
   const description = action ? scene.cueAction : scene.motion;
   const effect = action ?? matchEffect(description) ?? 'highlight';
@@ -50,7 +50,9 @@ export function approvedMotion(scene, elapsed) {
       break;
     case 'slide': {
       const [x, y] = slideOffset(description ?? '');
-      style.transform = 'translate(' + x * remaining + 'px, ' + y * remaining + 'px)';
+      const horizontal = Math.sign(x) * Math.min(Math.abs(x), slideLimits?.horizontal ?? Infinity);
+      const vertical = Math.sign(y) * Math.min(Math.abs(y), slideLimits?.vertical ?? Infinity);
+      style.transform = 'translate(' + horizontal * remaining + 'px, ' + vertical * remaining + 'px)';
       break;
     }
     case 'grow':

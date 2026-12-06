@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { InstagramConnection, InstagramPost, InstagramSharing } from "./instagram-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
 
-export const instagramStatusText: Record<InstagramPost["status"], string> = {
+const instagramStatusText: Record<InstagramPost["status"], string> = {
   queued: "Queued", preparing: "Preparing video", processing: "Waiting for Instagram",
   publishing: "Publishing", checking: "Checking status", published: "Published", failed: "Action needed",
 };
@@ -112,7 +112,7 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
       <p className="description">Publish the selected MP4 as a Reel with the caption above.</p>
       <div className="form-actions">
         <button type="button" className="button primary" disabled={!ready || busy || duplicate || Boolean(review)}
-          onClick={() => setReview({ target: connection, caption })}>Review Reel</button>
+          onClick={() => setReview({ target: connection, caption })}>Review post</button>
         <button type="button" className="button" disabled={busy || !ready} onClick={() => void connect()}>Change connection</button>
         <button type="button" className="button" disabled={busy} onClick={() => {
           if (window.confirm(`Disconnect @${connection.username} from TeachScene AI?`)) void act("disconnect");
@@ -134,8 +134,9 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
         <button type="button" className="button" disabled={busy} onClick={() => setReview(null)}>Cancel</button>
       </div>
     </section>}
-    {posts.length > 0 && <section className="instagram-history" aria-labelledby="instagram-history-heading">
+    {sharing && <section className="instagram-history" aria-labelledby="instagram-history-heading">
       <h4 id="instagram-history-heading">Sharing history</h4>
+      {!posts.length && <p className="context">No posts for this export yet.</p>}
       <ul>{posts.map(post => <li key={post.id}>
         <div className="video-canvas-heading"><strong>@{post.destination}</strong><span className="badge">{instagramStatusText[post.status]}</span></div>
         <time className="context" dateTime={post.createdAt}>{postTime.format(new Date(post.createdAt))}</time>

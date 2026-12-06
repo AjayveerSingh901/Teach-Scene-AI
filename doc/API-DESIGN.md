@@ -125,14 +125,18 @@ The server validates the source storyboard against a ready video in the local wo
 
 Store the exact input revision and the storyboard pointer when accepting a new generation. If either changes before it finishes, retain its result as a reviewable version and set **becameCurrent** to false on the job. For a revision, only promote the result automatically when its base storyboard is still selected and the captured draft revision still matches. If generation fails, preserve the previous valid storyboard. Revisions preserve unchanged scene IDs and return the IDs of changed or removed scenes where relevant.
 
-The server validates the visual type and parameters, verifies that each critical cue resolves to one occurrence in the approved narration, and exposes review flags. Review flags have code, message and blocking fields. Address blocking flags before render approval. Exact frame positions come from the measured narration during rendering.
+The server validates the visual type and parameters, verifies that each critical cue resolves to one occurrence in the approved narration, and exposes review flags. Review flags have code, message and blocking fields. Address blocking flags before render approval. Exact frame positions come from the measured narration during rendering. A braking-distance scene uses visual.type braking-distance and visual.parameters.brakingPhase of approach, reaction, braking, or compare. The renderer times the corresponding car motion and distance markers to the scene cue. A solar-eclipse scene uses visual.type solar-eclipse and visual.parameters.eclipsePhase of approach, alignment, footprint, or departure. Its Moon and shadow animate from the scene cue.
 
 ## 5. Render Approval and Job Status
 
 | Method and route | Request | Response |
 | --- | --- | --- |
-| `POST /projects/{projectId}/render-jobs` | storyboardVersionId. The server resolves the default English narrator and vertical output profile. | **202** with the queued render job. |
+| `GET /narration-voices` | No body. | **200** with defaultVoice and voice choices. When ElevenLabs is configured, Sarah is the default and George is also available. The Windows narrator is always available in the local studio. |
+| `GET /narration-voices/{preset}/preview` | No body. | **200** with a short WAV sample for an ElevenLabs preset. Successful samples are cached in the server process. |
+| `POST /projects/{projectId}/render-jobs` | storyboardVersionId and optional voicePreset (`sarah`, `george`, or `windows`). Existing clients that omit voicePreset use the Windows narrator for new approvals. | **202** with the queued render job. |
+| `POST /projects/{projectId}/rerender-jobs` | sourceVideoVersionId and an idempotency key. | **202** with a new render job using that export’s approved storyboard and narrator. The source MP4 remains available. **409 RENDER_ACTIVE_CONFLICT** if the project already has an active render. |
 | `GET /jobs/{jobId}` | No body. | **200** with the current job. A failed job is returned as job data with a structured failure. |
+| `POST /jobs/{jobId}/cancel` | `{"expectedAttempt":1}` and an idempotency key. | **202** with a terminal render job whose failure code is `RENDER_CANCELLED`. Earlier exports are preserved, and the cancelled job can be started again through retry. A stale or completed attempt returns **409 RENDER_CANCEL_CONFLICT**. |
 | `POST /jobs/{jobId}/retry` | `{"expectedAttempt":1}` plus a new idempotency key. Send the failed job’s current `attempt`. | **202** with the same job, the next attempt number, and cleared progress and failure. A stale, superseded, active, nonretryable, or successful attempt returns **409 JOB_NOT_RETRYABLE**. Repeat the same key and body after an uncertain response to replay the acknowledgment. |
 
 **Approve the exact version displayed**
@@ -142,7 +146,7 @@ POST /api/v1/projects/prj_circuit/render-jobs
 Content-Type: application/json
 Idempotency-Key: 4a698606-b353-4ea2-98bf-8e01064e6806
 
-{"storyboardVersionId":"sb_circuit_02"}
+{"storyboardVersionId":"sb_circuit_02","voicePreset":"sarah"}
 ```
 
 ```http
@@ -157,12 +161,14 @@ Content-Type: application/json
   "status": "queued",
   "stage": "queued",
   "progressPercent": null,
-  "attempt": 0,
+  "attempt": 1,
   "input": {"storyboardVersionId":"sb_circuit_02","voicePreset":"sarah"},
   "result": null,
   "failure": null
 }
 ```
+
+A revision from an earlier storyboard can send `expectedCurrentStoryboardVersionId` together with `baseStoryboardVersionId` if both storyboards use the same saved idea revision. The server uses the selected storyboard as the parent and checks the expected current version before promoting the result.
 
 Storyboard revision jobs expose the submitted instruction and, when selected, the target scene ID in the job input. This lets the signed-in project owner resume the revision view after a reload.
 
@@ -170,9 +176,9 @@ Job types are planning, storyboard, storyboard_revision, render, caption_render,
 
 A successful planning job has a result with assistantMessage. Successful storyboard jobs return storyboardVersionId and becameCurrent. A successful render or caption render returns videoVersionId and becameLatestReady.
 
-For a completed render, GET returns the same job with status succeeded, stage ready, progressPercent 100, and `"result":{"videoVersionId":"vid_circuit_01","becameLatestReady":true}`. A job failure includes code, message, retryable, and optional details, such as the affected scene. The UI polls roughly once per second while a job is active and can resume polling from the saved project. Back off when repeated polls fail. Repeating a GET never queues work.
+For a completed render, GET returns the same job with status succeeded, stage ready, progressPercent 100, and `"result":{"videoVersionId":"vid_circuit_01","becameLatestReady":true}`. A job failure includes code, message, retryable, and optional details, such as the affected scene. The render job and video metadata expose the voice preset. The UI polls roughly once per second while a job is active and can resume polling from the saved project. Back off when repeated polls fail. Repeating a GET never queues work.
 
-Approve the storyboard and create the job in the same database transaction. The local studio rejects a new approval with `409 STORYBOARD_REVISION_PENDING_CONFLICT` when a queued or running revision is based on that storyboard and its saved idea. Existing approvals remain replayable. Freeze resolved voice and rendering settings with the input. Use a single immutable narrator throughout the video. Return the existing active or verified render for the same source and resolved settings, even if a second equivalent approval arrives with a different key. Route retries for a failed equivalent render through its existing job. Jobs may bind an earlier storyboard when the creator explicitly selects it. Only a verified output for the most recent successful generation intent becomes the latest-ready pointer. Keep earlier outputs accessible by ID.
+Approve the storyboard and create the job in the same database transaction. The local studio rejects a new approval with `409 STORYBOARD_REVISION_PENDING_CONFLICT` when a queued or running revision is based on that storyboard and its saved idea. Existing approvals remain replayable. Freeze resolved voice and rendering settings with the input. The local studio uses one approval per storyboard version. A request for a different voice on an already approved version returns `409 RENDER_VOICE_CONFLICT`. Create a storyboard revision before generating with another voice. Use a single immutable narrator throughout the video. Return the existing active or verified render for the same source and resolved settings, even if a second equivalent approval arrives with a different key. Route retries for a failed equivalent render through its existing job. Jobs may bind an earlier storyboard when the creator explicitly selects it. Only a verified output for the most recent successful generation intent becomes the latest-ready pointer. Keep earlier outputs accessible by ID.
 
 ## 6. Video Preview, Download, and Caption Revisions
 

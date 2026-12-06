@@ -122,18 +122,27 @@ function captionsFromApprovedText(text, timing) {
   }));
 }
 
-async function speakElevenLabs(config, narration, outputFile) {
+async function synthesizeElevenLabs(config, narration, signal) {
   const data = await request(
     'https://api.elevenlabs.io/v1/text-to-speech/' + encodeURIComponent(config.voiceId) + '/with-timestamps?output_format=pcm_24000',
-    'xi-api-key', config.elevenKey, {text: narration, model_id: config.voiceModel},
+    'xi-api-key', config.elevenKey, {text: narration, model_id: config.voiceModel}, signal,
   );
   if (!data.alignment?.characters?.length || !data.audio_base64) {
     throw new Error('ElevenLabs returned incomplete speech alignment.');
   }
   const pcm = Buffer.from(data.audio_base64, 'base64');
-  if (pcm.length % 2 !== 0) throw new Error('Invalid ElevenLabs PCM audio.');
-  await writeFile(outputFile, wrapWav(pcm));
-  const {characters, character_start_times_seconds: starts} = data.alignment;
+  if (!pcm.length || pcm.length % 2 !== 0) throw new Error('Invalid ElevenLabs PCM audio.');
+  return {wav: wrapWav(pcm), alignment: data.alignment};
+}
+
+export async function previewElevenLabs(config, narration) {
+  return (await synthesizeElevenLabs(config, narration)).wav;
+}
+
+async function speakElevenLabs(config, narration, outputFile, signal) {
+  const {wav, alignment} = await synthesizeElevenLabs(config, narration, signal);
+  await writeFile(outputFile, wav, {signal});
+  const {characters, character_start_times_seconds: starts} = alignment;
   const offsets = [];
   for (const [index, character] of characters.entries()) {
     for (let offset = 0; offset < character.length; offset++) offsets.push(starts?.[index] * 1000);
@@ -141,27 +150,28 @@ async function speakElevenLabs(config, narration, outputFile) {
   return words(characters.join('')).map((word) => ({...word, startMs: offsets[word.index]}));
 }
 
-async function speakLocal(narration, outputFile, inputsDir, id) {
+async function speakLocal(narration, outputFile, inputsDir, id, signal) {
   const localInput = join(inputsDir, id + '.json');
   await writeFile(localInput, JSON.stringify({text: narration, audioPath: outputFile}));
   const {stdout} = await exec('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-File', localSpeech, '-InputPath', localInput,
-  ], {timeout: 30_000, windowsHide: true});
+  ], {timeout: 30_000, windowsHide: true, signal});
   return JSON.parse(stdout).flatMap((mark) => words(mark.Text).map(
     (word) => ({...word, startMs: mark.StartMs}),
   ));
 }
 
-export async function narrateScene(scene, id, assetsDir, inputsDir, config) {
+export async function narrateScene(scene, id, assetsDir, inputsDir, config, signal) {
+  signal?.throwIfAborted();
   const asset = id + '.wav';
   const outputFile = join(assetsDir, asset);
   let marks;
   if (!config) {
-    marks = await speakLocal(scene.narration, outputFile, inputsDir, id);
+    marks = await speakLocal(scene.narration, outputFile, inputsDir, id, signal);
   } else if (config.speechProvider === 'azure') {
     marks = await speakAzure(config, scene.narration, outputFile);
   } else {
-    marks = await speakElevenLabs(config, scene.narration, outputFile);
+    marks = await speakElevenLabs(config, scene.narration, outputFile, signal);
   }
   return {
     asset,

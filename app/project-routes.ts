@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_EXPLANATION_LENGTH, projectIdPattern, projectStages } from "./project-types.js";
 import type { DraftWrite, ProjectInput } from "./project-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
+import { isVoicePreset } from "./render-types.js";
+import { narrationOptions, narrationPreview } from "./narration-voices.js";
 import type { LibraryOptions, openProjects } from "./projects.js";
 
 const maxBodyBytes = 256 * 1024;
@@ -124,8 +126,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     const deleteRequest = Boolean(singleProject && request.method === "DELETE");
     const draftMatch = /^\/api\/v1\/projects\/([^/]+)\/draft$/.exec(url.pathname);
     const planning = /^\/api\/v1\/projects\/([^/]+)\/planning-messages$/.exec(url.pathname);
-    const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs)$/.exec(url.pathname);
-    const renderRetry = /^\/api\/v1\/jobs\/([^/]+)\/retry$/.exec(url.pathname);
+    const storyboardPost = /^\/api\/v1\/projects\/([^/]+)\/(storyboard-jobs|storyboard-revisions|render-jobs|rerender-jobs)$/.exec(url.pathname);
+    const renderAction = /^\/api\/v1\/jobs\/([^/]+)\/(retry|cancel)$/.exec(url.pathname);
     const storyboardResource = /^\/api\/v1\/(jobs|storyboards)\/([^/]+)$/.exec(url.pathname);
     const head = request.method === "HEAD";
     const read = request.method === "GET" || head;
@@ -135,6 +137,23 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
     }
 
     try {
+      if (url.pathname === "/api/v1/narration-voices" && read) {
+        return write(200, JSON.stringify(narrationOptions()));
+      }
+      const voicePreview = /^\/api\/v1\/narration-voices\/([^/]+)\/preview$/.exec(url.pathname);
+      if (voicePreview && request.method === "GET") {
+        const preset = voicePreview[1];
+        if (!isVoicePreset(preset) || preset === "windows") {
+          throw new RequestError(404, "VOICE_PREVIEW_UNAVAILABLE", "This voice sample is unavailable.");
+        }
+        const pending = narrationPreview(preset);
+        if (!pending) throw new RequestError(503, "VOICE_PREVIEW_UNAVAILABLE", "Configure ElevenLabs to listen to this voice.");
+        const audio = await pending.catch(() => {
+          throw new RequestError(502, "VOICE_PREVIEW_FAILED", "Couldn’t play this voice sample. Check ElevenLabs access or quota and try again.");
+        });
+        response.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audio.length });
+        return response.end(audio);
+      }
       if (templateSettings) {
         if (read) return write(200, JSON.stringify(store.templateSettings(accountId)));
         if (request.method !== "PUT") {
@@ -161,7 +180,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         return write(200, JSON.stringify(store.planning.thread(planning[1])));
       }
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
-          ((storyboardPost || renderRetry || planning) && request.method === "POST") || deleteRequest) {
+          ((storyboardPost || renderAction || planning) && request.method === "POST") || deleteRequest) {
         if (request.headers.origin !== `http://${host}`) {
           request.resume();
           throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
@@ -231,8 +250,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
-        if (renderRetry) {
-          const jobId = renderRetry[1];
+        if (renderAction) {
+          const [, jobId, action] = renderAction;
           const job = projectIdPattern.test(jobId) ? store.renders.get(jobId) : undefined;
           if (!job || !store.owns(job.projectId, accountId)) {
             request.resume();
@@ -241,9 +260,10 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           const body = await readJson(request);
           if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.expectedAttempt !== "number" ||
               !Number.isSafeInteger(body.expectedAttempt) || body.expectedAttempt < 1) {
-            throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the failed render attempt number.");
+            throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the render attempt number.");
           }
-          const result = store.renders.retry(jobId, body.expectedAttempt, key);
+          const result = action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key)
+            : store.renders.retry(jobId, body.expectedAttempt, key);
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
@@ -254,24 +274,37 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
           const body = await readJson(request);
-          if (storyboardPost[2] === "render-jobs") {
+          if (storyboardPost[2] === "rerender-jobs") {
             if (!isRecord(body) || Object.keys(body).length !== 1 ||
-                typeof body.storyboardVersionId !== "string" || !projectIdPattern.test(body.storyboardVersionId)) {
-              throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose the storyboard version to generate.");
+                typeof body.sourceVideoVersionId !== "string" || !projectIdPattern.test(body.sourceVideoVersionId)) {
+              throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose a verified export to re-render.");
             }
-            const result = store.renders.enqueue(id, body.storyboardVersionId, key);
+            const result = store.renders.enqueueRerender(id, body.sourceVideoVersionId, key);
+            response.setHeader("Location", result.location);
+            return write(202, result.json);
+          }
+          if (storyboardPost[2] === "render-jobs") {
+            if (!isRecord(body) || Object.keys(body).some(field => field !== "storyboardVersionId" && field !== "voicePreset") ||
+                typeof body.storyboardVersionId !== "string" || !projectIdPattern.test(body.storyboardVersionId) ||
+                (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset))) {
+              throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose the storyboard version and a supported narration voice.");
+            }
+            const result = store.renders.enqueue(id, body.storyboardVersionId, key, body.voicePreset);
             response.setHeader("Location", result.location);
             return write(202, result.json);
           }
           if (storyboardPost[2] === "storyboard-revisions") {
-            if (!isRecord(body) || Object.keys(body).some(key => !["baseStoryboardVersionId", "instruction", "targetSceneId"].includes(key)) ||
+            if (!isRecord(body) || Object.keys(body).some(key => !["baseStoryboardVersionId", "instruction", "targetSceneId", "expectedCurrentStoryboardVersionId"].includes(key)) ||
                 typeof body.baseStoryboardVersionId !== "string" || !projectIdPattern.test(body.baseStoryboardVersionId) ||
+                (body.expectedCurrentStoryboardVersionId !== undefined && body.expectedCurrentStoryboardVersionId !== null &&
+                  (typeof body.expectedCurrentStoryboardVersionId !== "string" || !projectIdPattern.test(body.expectedCurrentStoryboardVersionId))) ||
                 typeof body.instruction !== "string" || !body.instruction.trim() || [...body.instruction.trim()].length > 4000 ||
                 (body.targetSceneId !== undefined && (typeof body.targetSceneId !== "string" || body.targetSceneId.length < 1 || body.targetSceneId.length > 120))) {
               throw new RequestError(422, "INVALID_STORYBOARD_INPUT", "Provide the storyboard version and an instruction of up to 4,000 characters.");
             }
             const result = store.storyboards.enqueue(id, {
               baseStoryboardVersionId: body.baseStoryboardVersionId, instruction: body.instruction.trim(),
+              ...(body.expectedCurrentStoryboardVersionId === undefined ? {} : { expectedCurrentStoryboardVersionId: body.expectedCurrentStoryboardVersionId }),
               targetSceneId: typeof body.targetSceneId === "string" ? body.targetSceneId : null,
             }, key, store.get);
             response.setHeader("Location", result.location);
@@ -303,9 +336,9 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         return write(result.status, result.json);
       }
 
-      if (!read || draftMatch || storyboardPost || renderRetry) {
+      if (!read || draftMatch || storyboardPost || renderAction) {
         request.resume();
-        response.setHeader("Allow", planning ? "GET, HEAD, POST" : draftMatch ? "PATCH" : (storyboardPost || renderRetry) ? "POST" : collection ? "GET, HEAD, POST" :
+        response.setHeader("Allow", planning ? "GET, HEAD, POST" : draftMatch ? "PATCH" : (storyboardPost || renderAction) ? "POST" : collection ? "GET, HEAD, POST" :
           singleProject ? "GET, HEAD, DELETE" : "GET, HEAD");
         throw new RequestError(405, "METHOD_NOT_ALLOWED", "This method is not available for this route.");
       }

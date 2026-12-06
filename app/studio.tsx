@@ -5,11 +5,11 @@ import { errorMessage, readApi } from "./studio-api.js";
 import type { Project } from "./project-types.js";
 import { MyVideos } from "./my-videos.js";
 import { StudioSettings, Templates } from "./library-templates.js";
-import { LibraryIcon } from "./library-icons.js";
+import { StudioHeader, studioPages } from "./studio-header.js";
 
 const api = "/api/v1/projects";
 
-function ProjectView({ id, header }: { id: string; header: ReactNode }) {
+function ProjectView({ id }: { id: string }) {
   const [project, setProject] = useState<Project | null>(null);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -30,9 +30,8 @@ function ProjectView({ id, header }: { id: string; header: ReactNode }) {
     return () => controller.abort();
   }, [id, reload]);
 
-  const stageShell = (content: ReactNode) => <>{header}
+  const stageShell = (content: ReactNode) => <><StudioHeader />
     <main className="workspace">
-      <a className="back-link" href="/studio">← My videos</a>
       {content}
     </main>
   </>;
@@ -48,58 +47,33 @@ function ProjectView({ id, header }: { id: string; header: ReactNode }) {
 function Studio() {
   const path = window.location.pathname;
   const id = path.startsWith("/projects/") ? path.split("/")[2] : undefined;
-  const [libraryMenu, setLibraryMenu] = useState(false);
-  const tabs = [["/studio", "My Videos"], ["/studio/templates", "Templates"], ["/studio/settings", "Settings"]] as const;
-  const [connection, setConnection] = useState<"checking" | "ready" | "unavailable">("checking");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void readApi<{ status: string }>("/api/v1/health", { signal: controller.signal })
-      .then(health => {
-        if (!controller.signal.aborted) setConnection(health.status === "ok" ? "ready" : "unavailable");
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setConnection("unavailable");
-      });
-    return () => controller.abort();
-  }, []);
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     if (id) return;
-    const title = tabs.find(([href]) => href === path)?.[1];
+    const controller = new AbortController();
+    void readApi<{ status: string }>("/api/v1/health", { signal: controller.signal })
+      .then(health => {
+        if (!controller.signal.aborted) setUnavailable(health.status !== "ok");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setUnavailable(true);
+      });
+    return () => controller.abort();
+  }, [id]);
+
+  useEffect(() => {
+    if (id) return;
+    const title = studioPages.find(([href]) => href === path)?.[1];
     if (title) document.title = `${title} | TeachScene AI`;
     document.body.classList.add("studio-library");
     return () => document.body.classList.remove("studio-library");
   }, [id, path]);
 
-  const label = { checking: "Checking server", ready: "Server ready", unavailable: "Server unavailable" };
-  if (id) return <ProjectView id={id} header={<header className="header">
-    <a className="wordmark" href="/"><img src="/assets/teachscene-icon.svg" width="36" height="36" alt="" />TeachScene AI</a>
-    <div className="studio-account">
-      <span className="connection" data-state={connection} role="status">
-        <span className="status-dot" aria-hidden="true" />{label[connection]}
-      </span>
-      <form method="post" action="/sign-out"><button className="button" type="submit">Sign out</button></form>
-    </div>
-  </header>} />;
+  if (id) return <ProjectView id={id} />;
   return (
     <>
-      <header className="library-header">
-        <div className="library-header-inner">
-          <a className="wordmark" href="/"><img src="/assets/teachscene-icon.svg" width="28" height="28" alt="" />TeachScene AI</a>
-          <nav id="studio-library-navigation" aria-label="Studio navigation" className={libraryMenu ? "library-nav is-open" : "library-nav"}>
-            {tabs.map(([href, title]) => <a key={href} href={href} aria-current={href === path ? "page" : undefined}>{title}</a>)}
-          </nav>
-          <div className="library-account">
-            {connection === "unavailable" && <span className="connection" role="status">Server unavailable</span>}
-            <button type="button" className="library-nav-toggle" aria-controls="studio-library-navigation"
-              aria-expanded={libraryMenu} aria-label="Studio navigation" onClick={() => setLibraryMenu(open => !open)}><LibraryIcon name="menu" /></button>
-            <form method="post" action="/sign-out">
-              <button className="library-signout" type="submit"><LibraryIcon name="signOut" />Sign out</button>
-            </form>
-          </div>
-        </div>
-      </header>
+      <StudioHeader activePage={path} unavailable={unavailable} />
       {path === "/studio/templates" ? <Templates /> : path === "/studio/settings" ? <StudioSettings /> : <MyVideos />}
     </>
   );

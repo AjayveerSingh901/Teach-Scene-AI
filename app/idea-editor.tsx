@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ShareDashboard } from "./share-dashboard.js";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_EXPLANATION_LENGTH, type Project, type ProjectDraft } from "./project-types.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
-import { EditorTraces, IdeaHeader } from "./idea-header.js";
+import { StudioHeader } from "./studio-header.js";
 import { LibraryIcon } from "./library-icons.js";
 import { IdeaTools } from "./idea-tools.js";
 import { VideoWorkspace } from "./video-workspace.js";
+import type { RenderJob, VoicePreset } from "./render-types.js";
 import { VideoPreview } from "./video-preview.js";
 import { RenderProgress, RenderScreen, useRenderApproval } from "./render-progress.js";
 import { StoryboardReview, useStoryboard } from "./storyboard-review.js";
@@ -55,27 +57,78 @@ export function IdeaEditor({ projectUrl, initialProject }: {
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const inFlight = useRef(false);
   const render = useRenderApproval(projectUrl, initialProject.recentRenderJob);
-  const renderFailed = render.job?.status === "failed";
+  const renderCancelled = render.job?.failure?.code === "RENDER_CANCELLED";
+  const visibleRenderJob = renderCancelled ? null : render.job;
+  const renderFailed = visibleRenderJob?.status === "failed";
   const renderStoryboardId = render.active || renderFailed ? render.job?.input.storyboardVersionId : undefined;
   const storyboard = useStoryboard(projectUrl, initialProject, render.active ? renderStoryboardId : undefined);
   const revisableStoryboardId = storyboard.currentSourceRevision === saved.draftRevision ? storyboard.currentId : null;
   const completedVideoId = render.job?.result?.videoVersionId;
   const [latestVideoId, setLatestVideoId] = useState(initialProject.latestReadyVideoVersionId);
-  const [returningToShare] = useState(() => new URLSearchParams(location.search).has("share"));
-  const [editingExport] = useState(() => new URLSearchParams(location.search).has("edit"));
-  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && (!render.active || returningToShare || editingExport));
+  const [viewParams, setViewParams] = useState(() => new URLSearchParams(location.search));
+  const shareId = viewParams.get("share");
+  const editId = viewParams.get("edit");
+  const pinnedVideoId = editId ?? viewParams.get("video");
+  const [openingExport] = useState(pinnedVideoId !== null);
+  const viewingPrevious = viewParams.get("previous") === "1";
+  const sourceVideoId = render.job?.input.sourceVideoVersionId ?? render.job?.input.baseVideoVersionId;
+  const trackedExportId = useRef(!viewingPrevious && render.active && sourceVideoId && sourceVideoId === pinnedVideoId ? render.job?.id : null);
+  const [editingStoryboardId, setEditingStoryboardId] = useState<string | null>(null);
+  const pinVideo = useCallback((id: string | null, previous = false) => {
+    const url = new URL(location.href);
+    url.searchParams.delete("edit");
+    if (id) url.searchParams.set("video", id);
+    else url.searchParams.delete("video");
+    if (previous) url.searchParams.set("previous", "1");
+    else url.searchParams.delete("previous");
+    if (url.href === location.href) return;
+    history.replaceState(history.state, "", url);
+    setViewParams(url.searchParams);
+  }, []);
+
+  function trackNewExport(job: RenderJob) {
+    trackedExportId.current = job.id;
+    pinVideo(job.input.sourceVideoVersionId ?? job.input.baseVideoVersionId ?? null);
+    setShowRender(true);
+  }
+
+  function approveVideo(storyboardId: string, voice: VoicePreset) {
+    void render.approve(storyboardId, voice, trackNewExport);
+  }
+
+  function chooseVideo(id: string) {
+    trackedExportId.current = null;
+    pinVideo(id, viewingPrevious);
+  }
+  const [showVideo, setShowVideo] = useState(Boolean(latestVideoId) && (!render.active || openingExport));
   const [previewMuted, setPreviewMuted] = useState(false);
-  const [showRender, setShowRender] = useState((render.active || renderFailed) && !returningToShare && !editingExport);
+  const [showRender, setShowRender] = useState((render.active || renderFailed) && !openingExport);
   useEffect(() => {
-    if (render.active && !returningToShare && !editingExport) setShowRender(true);
-  }, [render.active, returningToShare, editingExport]);
+    if (render.active && render.job?.type !== "caption_render" && !openingExport) setShowRender(true);
+  }, [render.active, render.job?.type, openingExport]);
+  const cancelledStoryboardId = renderCancelled ? render.job?.input.storyboardVersionId : undefined;
+  useEffect(() => {
+    if (!cancelledStoryboardId || !showRender) return;
+    trackedExportId.current = null;
+    setShowRender(false);
+    const previousVideoId = sourceVideoId ?? latestVideoId;
+    setShowVideo(Boolean(previousVideoId));
+    pinVideo(previousVideoId, Boolean(previousVideoId));
+    if (!previousVideoId) storyboard.review(cancelledStoryboardId);
+    window.scrollTo(0, 0);
+  }, [cancelledStoryboardId, showRender, sourceVideoId, latestVideoId, pinVideo, storyboard.review]);
+  const completedRenderJobId = render.job?.id;
   useEffect(() => {
     if (completedVideoId) {
+      if (trackedExportId.current === completedRenderJobId) {
+        trackedExportId.current = null;
+        pinVideo(completedVideoId);
+      }
       setShowRender(false);
       setLatestVideoId(completedVideoId);
       setShowVideo(true);
     }
-  }, [completedVideoId]);
+  }, [completedVideoId, completedRenderJobId, pinVideo]);
 
   const dirty = Object.keys(changedFields(saved, draft)).length > 0;
   const title = topicTitle(draft);
@@ -198,7 +251,7 @@ export function IdeaEditor({ projectUrl, initialProject }: {
   );
 
   const progress = <>
-    <RenderProgress job={render.job} notice={render.notice} />
+    <RenderProgress job={visibleRenderJob} notice={render.notice} />
     {(render.active || renderFailed) && <button type="button" className="button" onClick={() => setShowRender(true)}>
       {render.active ? "View render progress" : "Open render recovery"}
     </button>}
@@ -212,17 +265,24 @@ export function IdeaEditor({ projectUrl, initialProject }: {
     )}
   </>;
   const openPreview = latestVideoId && (
-    <button className="button" onClick={() => setShowVideo(true)}>Video &amp; Share</button>
+    <button className="button" onClick={() => setShowVideo(true)}>Video</button>
   );
   function openStoryboard(id: string) {
+    setEditingStoryboardId(id);
     setShowRender(false);
     setShowVideo(false);
     storyboard.review(id);
   }
-  const stageShell = (content: ReactNode) => <VideoWorkspace>{content}</VideoWorkspace>;
+  const stageShell = (content: ReactNode) => <VideoWorkspace title={saved.title}>{content}</VideoWorkspace>;
+  if (shareId !== null) return <VideoWorkspace title={saved.title} step="Share">
+    <ShareDashboard projectId={saved.id} title={saved.title} videoId={shareId}
+      latestVideoId={latestVideoId} instagramReturn={viewParams.get("instagram")} />
+  </VideoWorkspace>;
+
   if (showRender && render.job && (render.active || renderFailed)) {
-    return stageShell(<RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={latestVideoId}
-      retrying={render.submitting} onRetry={() => void render.retry()}
+    const previousVideoId = sourceVideoId ?? latestVideoId;
+    return stageShell(<RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={previousVideoId}
+      retrying={render.submitting} onRetry={() => void render.retry(trackNewExport)} onCancel={() => void render.cancel()}
       canReviseStoryboard={Boolean(revisableStoryboardId)}
       onRevise={() => {
         setShowRender(false);
@@ -236,20 +296,26 @@ export function IdeaEditor({ projectUrl, initialProject }: {
         if (renderStoryboardId) storyboard.review(renderStoryboardId);
       }}
       onPreview={() => {
+        if (!previousVideoId) return;
+        trackedExportId.current = null;
+        pinVideo(previousVideoId, true);
         setShowRender(false);
         setShowVideo(true);
+        window.scrollTo(0, 0);
       }} />);
   }
   if (showVideo && latestVideoId) {
     return stageShell(<VideoPreview projectUrl={projectUrl} latestId={latestVideoId} title={saved.title}
       muted={previewMuted} onMuteChange={setPreviewMuted}
-      exportBusy={render.active || render.submitting} onCaptionExport={render.track}
-      onReviewStoryboard={openStoryboard}
+      exportBusy={render.active || render.submitting} onRerender={id => void render.rerender(id, trackNewExport)}
+      pinnedId={pinnedVideoId} onChooseVideo={chooseVideo} onClearPin={() => pinVideo(null, viewingPrevious)}
+      onEditVideo={openStoryboard}
       onBack={() => {
         setShowVideo(false);
         if (storyboard.currentId) storyboard.review(storyboard.currentId);
       }}
-      progress={render.active || renderFailed || render.notice ? progress : null} />);
+      progress={viewingPrevious ? render.notice && <p className="notice" role="alert">{render.notice}</p>
+        : render.active || renderFailed || render.notice ? progress : null} />);
   }
 
   if (storyboard.reviewing && storyboard.selectedId) {
@@ -261,38 +327,47 @@ export function IdeaEditor({ projectUrl, initialProject }: {
       notice={storyboard.notice || (job?.status === "failed" ? job.failure?.message : undefined)}
       onBack={storyboard.edit} onReview={storyboard.review} onRevise={storyboard.revise}
       approving={render.active || render.submitting || dirty || saving}
-      approvedStoryboardId={render.job?.input.storyboardVersionId}
-      onApprove={render.approve}
-      renderProgress={render.job || render.notice || openPreview ? <>{openPreview}{progress}</> : null} />;
+      approvedStoryboardId={render.job?.input.storyboardVersionId} approvedVoice={render.job?.input.voicePreset}
+      editingExport={editingStoryboardId === storyboard.selectedId}
+      onCreateStoryboard={() => void generate()}
+      creatingStoryboard={(storyboard.active || storyboard.submitting) && job?.type !== "storyboard_revision"}
+      onApprove={approveVideo}
+      onRestart={cancelledStoryboardId === storyboard.selectedId ? () => void render.retry(trackNewExport) : undefined}
+      renderProgress={visibleRenderJob || render.notice || openPreview ? <>{openPreview}{progress}</> : null} />;
   }
 
   return <>
-    <IdeaHeader title={title.trim() || "Untitled video"} />
+    <StudioHeader title={title.trim()} step="Idea" />
     <main className="idea-workspace">
       <section className="idea-editor" aria-labelledby="idea-heading">
         <div className="idea-layout">
           <form className="idea-form" onSubmit={event => { event.preventDefault(); void generate(); }}>
             <div className="idea-editor-top">
-              <EditorTraces />
               <h1 id="idea-heading">Create an explainer</h1>
+              <p>Define your topic and learning goal to create a storyboard.</p>
             </div>
             <div className="idea-editor-body">
               <div className="idea-writing">
                 <label htmlFor="idea-topic-title">Topic title</label>
-                <input id="idea-topic-title" type="text" value={title} required disabled={saving}
+                <input id="idea-topic-title" type="text" value={title} required disabled={saving} aria-describedby="idea-topic-hint"
                   onChange={event => {
                     const nextTitle = event.target.value;
                     setDraft(current => current.explanation === undefined && usesTopicTitle(current)
                       ? ideaFields(current, nextTitle, current.notes) : { ...current, title: nextTitle });
                   }} />
+                <p id="idea-topic-hint" className="idea-field-hint">Shown in My Videos.</p>
               </div>
               <div className="idea-writing">
-                <label htmlFor="idea-main-text">What should the video explain? <span>(optional)</span></label>
-                <textarea id="idea-main-text" rows={2} value={explanation} disabled={saving}
+                <div className="idea-field-heading">
+                  <label htmlFor="idea-main-text">What should the video explain?</label>
+                  <span className="idea-optional">Optional</span>
+                </div>
+                <textarea id="idea-main-text" rows={2} value={explanation} disabled={saving} aria-describedby="idea-explanation-hint"
                   onChange={event => {
                     const nextExplanation = event.target.value;
                     setDraft(current => ({ ...current, explanation: nextExplanation }));
                   }} />
+                <p id="idea-explanation-hint" className="idea-field-hint">Add who it’s for or what viewers should understand.</p>
               </div>
               {validation && <p className="notice" role="alert">{validation}</p>}
               {recovery && (
@@ -319,11 +394,17 @@ export function IdeaEditor({ projectUrl, initialProject }: {
               {pendingNotice && <p className="notice" role={job?.status === "failed" ? "alert" : "status"}>{pendingNotice}</p>}
             </div>
             <div className="idea-editor-footer">
+              {draft.format && <div className="idea-format-summary">
+                <span><LibraryIcon name="storyboard" />Format: <strong>{draft.format.title || "Saved format"}</strong></span>
+                <span>Supplies the teaching structure.</span>
+              </div>}
               <div className="idea-editor-actions">
-                <button type="submit" className="button primary" disabled={!canGenerate}>
+                <button type="submit" className="button primary" disabled={!canGenerate} aria-describedby="idea-next-step">
                   {saving || storyboard.submitting || storyboard.active ? "Creating…" : "Create storyboard"}
                   <LibraryIcon name="forward" />
                 </button>
+                <p id="idea-next-step" className="idea-field-hint">{title.trim()
+                  ? "Next, review the narration and planned visuals." : "Enter a topic title to continue."}</p>
               </div>
             </div>
           </form>

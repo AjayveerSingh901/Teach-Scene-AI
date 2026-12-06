@@ -13,14 +13,15 @@ export function checkStoryboardRender(board: StoryboardContent) {
   if (board.scenes.some(scene => scene.reviewFlags.some(flag => flag.blocking))) {
     return { failure: { code: "UNRESOLVED_REVIEW_FLAGS", message: "Resolve the storyboard review flags before generating a video." } };
   }
-  if (board.scenes.every(scene => scene.visual.type === "process" || scene.visual.type === "diagram")) {
+  if (board.scenes.every(scene => ["process", "diagram", "braking-distance", "solar-eclipse"].includes(scene.visual.type))) {
     const input = {
       title: board.title,
       kind: "custom" as const,
       scenes: board.scenes.map((scene, index) => ({
         id: "scene_" + (index + 1), title: scene.title, narration: scene.narration,
         visualType: scene.visual.type, labels: scene.visual.parameters.labels,
-        motion: scene.visual.parameters.description,
+        motion: scene.visual.parameters.description, brakingPhase: scene.visual.parameters.brakingPhase,
+        eclipsePhase: scene.visual.parameters.eclipsePhase,
         cue: scene.cues[0]?.phrase, cueAction: scene.cues[0]?.action,
       })),
     };
@@ -28,7 +29,7 @@ export function checkStoryboardRender(board: StoryboardContent) {
       validateStoryboard(input);
       return { input };
     } catch {
-      return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "Use three to eight diagram or process scenes with valid narration cues." } };
+      return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "Use three to eight supported scenes with valid narration cues and motion phases." } };
     }
   }
   const scenes = board.scenes.map(scene => {

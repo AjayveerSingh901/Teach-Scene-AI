@@ -1,0 +1,80 @@
+import { useEffect, useRef, useState } from "react";
+import { LibraryIcon } from "./library-icons.js";
+import type { NarrationOptions, VoicePreset } from "./render-types.js";
+import { readApi } from "./studio-api.js";
+
+export function NarrationPicker({ value, onChange, disabled }: {
+  value: VoicePreset | null; onChange: (voice: VoicePreset) => void; disabled: boolean;
+}) {
+  const [options, setOptions] = useState<NarrationOptions>();
+  const [catalogError, setCatalogError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void readApi<NarrationOptions>("/api/v1/narration-voices", {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    }).then(catalog => {
+      if (controller.signal.aborted) return;
+      setOptions(catalog);
+      onChange(catalog.defaultVoice);
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalogError(true);
+    });
+    return () => controller.abort();
+  }, [onChange, retry]);
+
+  const choice = options?.voices.find(item => item.id === value);
+  return <div className="board-voice-picker">
+    <label htmlFor="narration-voice">Narration voice</label>
+    {catalogError ? <div className="board-voice-picker-controls">
+      <span role="alert">Voice options couldn’t load.</span>
+      <button className="button" type="button" onClick={() => {
+        setCatalogError(false);
+        setRetry(attempt => attempt + 1);
+      }}>Retry</button>
+    </div> : !options || !choice ? <span role="status">Loading voices…</span> : <div className="board-voice-picker-controls">
+      <select id="narration-voice" value={choice.id} disabled={disabled} onChange={event => {
+        const next = options.voices.find(item => item.id === event.currentTarget.value);
+        if (next) onChange(next.id);
+      }}>
+        {options.voices.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
+      </select>
+      {choice.previewUrl && <NarrationSample key={choice.id} url={choice.previewUrl} label={choice.label} disabled={disabled} />}
+    </div>}
+  </div>;
+}
+
+function NarrationSample({ url, label, disabled }: { url: string; label: string; disabled: boolean }) {
+  const player = useRef<HTMLAudioElement>(null);
+  const [status, setStatus] = useState<"idle" | "loading" | "playing" | "error">("idle");
+  useEffect(() => {
+    const audio = player.current;
+    return () => audio?.pause();
+  }, []);
+
+  function toggle() {
+    const audio = player.current;
+    if (!audio) return;
+    if (status === "playing") {
+      audio.pause();
+      audio.currentTime = 0;
+      return;
+    }
+    setStatus("loading");
+    if (!audio.getAttribute("src") || audio.error) audio.src = url;
+    void audio.play().catch(error => {
+      if (error instanceof Error && error.name === "AbortError") return;
+      setStatus("error");
+    });
+  }
+  return <>
+    <audio ref={player} preload="none" onPlaying={() => setStatus("playing")} onPause={() => setStatus("idle")}
+      onEnded={() => setStatus("idle")} onError={() => setStatus("error")} />
+    <button className="button" type="button" aria-label={status === "playing" ? "Stop " + label + " sample" : "Listen to " + label}
+      disabled={disabled || status === "loading"} onClick={toggle}>
+      <LibraryIcon name={status === "playing" ? "pause" : "play"} />
+      {status === "playing" ? "Stop" : status === "loading" ? "Loading…" : "Listen"}
+    </button>
+    {status === "error" && <span className="board-voice-picker-error" role="alert">Couldn’t play this sample. Check ElevenLabs access and try again.</span>}
+  </>;
+}

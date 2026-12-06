@@ -1,6 +1,6 @@
 # TeachScene AI Project Status
 
-Updated 5 December 2026.
+Updated 6 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
@@ -461,6 +461,100 @@ The approved account screens now support the local studio. Hosted authentication
 - The project owner confirmed that QA and code review passed on 5 December 2026. The approved changes cover the homepage cleanup, Studio library and templates, the Idea and Storyboard screens, video editing and delivery, and legacy draft recovery fixes.
 
 - Live Instagram publishing remains pending.
+
+### Refined Idea workspace from Stitch
+
+- Applied the [filled desktop and mobile Idea designs](https://stitch.withgoogle.com/projects/2018989880669039532). The form has clearer field guidance and a single storyboard action. Sign out lives in the Account menu. Help me plan shows real chat replies, dictation state, and feedback when a suggestion is added. Use a format displays the creator’s saved formats and the selected name alongside Create storyboard.
+- Chrome at 320, 390, and 1440 pixels verified layout, account-menu keyboard dismissal and sign-out, simulated dictation and cancellation, applying a suggestion, and selecting a real saved format, keeping its name after reload, and generating a storyboard. Gemini and browser speech recognition were simulated. The production build, TypeScript check, and all eight tests passed.
+
+### Braking-distance motion graphics
+
+- Added a braking-distance visual with approach, reaction, braking, and comparison phases. Both cars animate on the same distance scale. The storyboard stores the approved phase and cue, and the render worker times the cars, distance markers, and captions to measured narration. Existing diagram and process scenes keep their rendering behavior.
+- The normal project, storyboard, approval, and download flow produced an 83.947-second, 1080 × 1920 H.264 MP4 with AAC narration at 30 fps. The example used simulated Gemini and real local speech. Decoded frames confirmed both cars moved and the reaction, braking, and total markers appeared on their exact cue frames. Chrome played the export muted in a 390-pixel viewport. The production build, TypeScript check, and all ten tests passed.
+- This release adds the braking-distance illustration. Live Gemini selection remains a pending check.
+
+### Shared Studio header
+
+- Applied the Idea header to My Videos, Templates, Settings, Storyboard, and Video & Share, including caption editing, rendering, and recovery. Project screens display the title and active workflow step. Library screens display the active section. Sign out is in the same Account menu throughout.
+- Chrome verified the shared styling, responsive layout at 320, 390, and 1440 pixels, section and workflow state, keyboard dismissal, and sign-out. The production build, TypeScript check, and all ten tests passed.
+
+### Separate Video and Share screens
+
+- The workflow now uses Idea, Storyboard, Video, and Share. The [Stitch Video layouts](https://stitch.withgoogle.com/projects/2018989880669039532) cover desktop and mobile preview, rendering, and recovery. The standalone Share screen uses the project’s existing composer and sharing history designs with a compact selected-export preview and the live connector states.
+- Continue to Share and Back to Video open the same export. Instagram callback links keep the export selected and retain the existing unsaved-caption recovery. Playback speed ranges from 0.5× to 2× and applies only to the preview.
+- Chrome at 320, 390, and 1440 pixels verified playback rate, export switching, navigation, caption draft recovery, and render recovery. Disconnected, review, and published states were checked using simulated Instagram responses. The production build, TypeScript check, and all ten tests passed.
+
+### Solar eclipse motion graphics
+
+- Added a second topic-specific animation using the homepage eclipse as the visual reference. Export scenes animate the Sun, Moon, Earth, and shadow through approach, alignment, footprint, and departure. The storyboard stores the phase and starts motion from the recorded narration cue. The illustration is marked as a diagram and is not to scale. [NASA eclipse geometry](https://science.nasa.gov/eclipses/geometry/)
+- A scoped revision with a simulated Gemini response changed the scene title and preserved the approved visual phase and spoken cue even when the response omitted the phase. Type checking, the production build, and all twelve tests passed.
+- The local studio generated and downloaded a 74.24-second vertical 1080 × 1920 MP4 at 30 fps with H.264 video and AAC narration. The downloaded bytes matched the saved export hash. Decoded frames showed the Moon move and the shadow reach and leave Earth. The run used simulated Gemini and local Windows speech. Live model selection remains unverified.
+
+### Compact Video playback controls
+
+- Moved playback controls into a single bar below the preview. The bar includes play and pause, a scrubber with elapsed and total time, mute, a playback options menu, and fullscreen. Playback speed and five-second rewind are in the options menu.
+- Verified play, pause, seeking, timing, mute, speed, rewind, and Escape dismissal in Chrome using the eclipse MP4. The bar fit at 320, 390, and 1440 pixels. Headless Chrome received the fullscreen request and denied it, so entering fullscreen remains unverified. The production build, TypeScript check, and all twelve tests passed.
+- Moved the Video aspect-ratio label above the preview to clear the title in the video. Chrome confirmed the label and controls stayed outside the picture at 320, 390, and 1440 pixels. The build, TypeScript check, and all twelve tests passed.
+
+### Diagram slide clipping
+
+- Limited the slide distance for generic diagram and process graphics to the space available inside their panels. The animation retains its approved direction and spoken cue. Existing MP4s require a new render to pick up the change.
+- Rendered the DNS diagram before, during, and after the slide and checked that the label border stayed inside the panel in each frame. The production build, TypeScript check, and all thirteen tests passed.
+
+### Storyboard duration recovery
+
+- Create storyboard now requests one automatic correction when the generated narration falls outside the 60–120-second estimate. The correction uses the original topic and format with feedback on the measured length, within the original provider time budget. If the second estimate still falls outside the range, the UI shows the measured length and keeps the idea available for retry.
+- Simulated Gemini responses for the Water Cycle confirmed recovery from 48 and 128 seconds, a single request for an in-range result, a clear failure after a second out-of-range result, and unchanged quota handling. The build, TypeScript check, and all thirteen tests passed.
+
+### Rendering screen redesign
+
+- Applied the desktop, mobile, and narration states from the [TeachScene AI Stitch project](https://stitch.withgoogle.com/projects/2018989880669039532). The new panel shows the live stage and percentage when known, a stage checklist, desktop scanning illustration, and a Back to My Videos action. The shared Studio header, approved storyboard link, previous export actions, and render recovery remain available.
+- Chrome checks at 320, 390, and 1440 pixels used disposable render jobs. Verified determinate progress, indeterminate narration, verification, caption-only stages, attempt number, reduced motion, returning to My Videos with the render still active, opening a previous export, and navigation to the approved storyboard. The build, TypeScript check, and all thirteen tests passed.
+
+### Narration voice picker
+
+- Added Sarah and George as English narration choices with short Listen samples on the Storyboard screen. Sarah is the default when ElevenLabs is configured. The Windows narrator remains available. The server caches the fixed preview clip for each ElevenLabs voice until restart.
+- SQLite migration 17 records the selected voice and model per approved storyboard. Rendering and retries use that voice for every spoken scene and align motion and captions from the resulting audio. Caption-only exports inherit the saved voice and reuse the original audio. Previously saved exports still use their original narrator. To choose a different narrator after approval, create a new storyboard revision.
+- The configured ElevenLabs account returned audio and timing for both voices. Chrome at 320, 390, and 1440 pixels verified the default, switching voices, sample playback, and approval with George. An isolated migration preserved older exports and caption-only narrator inheritance. A simulated provider rejection followed by a retry kept George for every scene and produced a verified 66.667-second MP4 with aligned cue and caption frames. The build, TypeScript check, and all thirteen tests passed.
+- ElevenLabs lists December 31, 2026 as the retirement date for these legacy voices. [ElevenLabs voice retirement notice](https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices)
+
+### Caption export selection
+
+- Video follows the caption job submitted for the selected export. A successful correction pins the new MP4 so playback, download, and Continue to Share use the same version. A failed correction keeps the source selected. A manual version change takes precedence over a pending correction.
+- Chrome checks with disposable SQLite job results covered the pinned return from Share, successful selection and reload, failed export, and choosing a different version during rendering. The build, TypeScript check, and all thirteen tests passed.
+- Moved caption job tracking and the selected Video URL into the project editor so leaving Video for Storyboard preserves the pending selection. Disposable Chrome checks verified success and failure while Video was unmounted, a refresh of the corrected export, and a manual version change during rendering. The build, TypeScript check, and all thirteen tests passed.
+- Open latest export now clears the previous preview selection after a failed video detail request. Chrome simulated a failed corrected-export detail request with a successful version list and confirmed that the player, download, and Share all point to the corrected MP4 after recovery. The build, TypeScript check, and all thirteen tests passed.
+
+### 6 December manual QA regression
+
+- Tested the current Studio build in Chromium against a disposable copy of the local workspace. The filled Idea and Video layouts had no horizontal overflow at 320 and 390 pixels. Verified the shared Account menu, Escape dismissal and library sign-out, applying a planning suggestion, and reusing a teaching format while keeping the new topic.
+- Verified one automatic correction for a short storyboard. The eclipse correction succeeded, and a second out-of-range response kept the idea and displayed the 19.2-second estimate. The braking storyboard saved all four phases. An eclipse alignment revision preserved its phase when the fixture response omitted it and kept the other scenes intact. Played the existing vertical braking and eclipse MP4s and checked representative frames. The generic diagram slide bounds check passed in the test suite.
+- Verified Sarah as the default, the Sarah and George sample controls, and the Windows option. A simulated George narration failure showed recovery. Retry kept the same voice and model, displayed attempt 2 and progress, and opened the verified video fixture.
+- Verified playback, end seeking, mute, 1.5× speed, five-second rewind, fullscreen entry and exit, and Escape dismissal of playback options. Share used the exact selected export, copied and saved a caption, warned before leaving with unsaved changes, and returned to the same Video. Reload preserved the selected export.
+- Verified that a caption correction completed while the storyboard was open and became the selected Video and Share export. A simulated failure kept its source and created no video. Manually selecting an older export during another caption job kept that selection after the job succeeded. Open latest export recovered from a missing pinned video and aligned playback, download and Share.
+- The production build, TypeScript check and all 13 tests passed. No new defects reproduced in these checks. Gemini, ElevenLabs preview responses, and render job outcomes used fixtures. This pass did not re-encode the MP4s or verify live provider availability, Instagram OAuth or publishing. Scheduling remains future work.
+
+### Video edit and re-render actions
+
+- The Video dashboard shows Edit video and Re-render video. Edit video opens the storyboard used for the selected export. Creators can revise that storyboard when it uses the current saved idea, or create a fresh storyboard from the latest idea and approve it with a narrator. Caption generation remains automatic. The existing caption editing UI no longer appears in Video.
+- Re-render creates a new job from the selected export’s approved storyboard and saved narrator. Progress, retry, and verification use the existing render workflow. A successful render opens the new export while keeping previous versions available. SQLite migration 18 stores re-render provenance and earlier storyboard revision ancestry.
+- Disposable Chrome and SQLite checks verified the actions at 320, 390, and 1440 pixels, re-render source and voice, idempotent retry, active-render conflict, unrelated-project rejection, playback and Share selection, an earlier storyboard revision, and approval of a fresh storyboard. Gemini generation and render completion used fixtures. The production build, TypeScript check, and all thirteen tests passed.
+
+### Render cancellation
+
+- Added Cancel rendering to the Video progress screen. Cancellation stops queued or active narration and rendering, prevents a cancelled attempt from publishing an export, and keeps the approved storyboard and previous MP4.
+- The endpoint checks project ownership and the attempt number. It saves a retryable cancellation outcome and revokes the worker claim. The worker uses the abort signal for local speech and ElevenLabs requests, and uses Remotion’s cancellation signal for encoding. [Remotion cancellation API](https://www.remotion.dev/docs/renderer/make-cancel-signal)
+- In disposable Chrome and SQLite, cancelled a queued attempt and a running local Remotion encode, verified that no new MP4 was published, replayed cancellation, rejected a stale attempt, and opened the previous export. The build, TypeScript check, and all thirteen tests passed.
+- Render polling now follows newer attempts of the same job and ignores stale responses. Disposable Chrome checks simulated another tab cancelling and restarting between polls. The first tab followed both a running retry and a retry that had already completed, then selected the new export for playback, download, and Share. The production build, TypeScript check, and all thirteen tests passed.
+- Open previous video pins the exact earlier export and opens its preview without the render pipeline. My Videos retains the project’s recovery action. Chrome with disposable render results verified the selected video, download and Share, refresh, separate recovery, and selection after a background retry completed. The build, TypeScript check, and all thirteen tests passed.
+- My Videos now gives render cards with an existing export a direct Open previous video action alongside Open recovery or View progress. Chrome verified that the library link opens the latest verified export in a clean preview, including after refresh, and that the recovery link still opens the render task. The build, TypeScript check, and all thirteen tests passed.
+- Intentional cancellation now exits render progress. Video opens the previous export when one exists. A first render returns to Storyboard, where creators can choose Render again. My Videos classifies the project by its available export or saved storyboard after cancellation. Chrome verified both destinations, refresh, direct restart, and continued recovery access for an actual failure. The production build, TypeScript check, and all thirteen tests passed.
+- Render recovery retries now track and select their successful export even after the project was reloaded with the source video pinned. Chrome with simulated render results confirmed that a failed retry keeps the source and a successful retry updates the Video URL, playback, download, and Share. The build, TypeScript check, and all thirteen tests passed.
+
+### Release verification
+
+- The project owner confirmed that code review and QA passed for the current Studio changes, including the Idea and Video updates, topic-specific motion graphics, narration selection, and render cancellation and recovery. The checks and fixture limitations are recorded above.
+- Live Gemini selection for the braking and eclipse visuals and live Instagram publishing remain pending.
 
 ## What we’ll build next
 1. **Live Instagram verification.** Confirm a Reel, its disclosure, and reconnect behavior on a controlled account.

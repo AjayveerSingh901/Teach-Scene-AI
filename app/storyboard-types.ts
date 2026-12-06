@@ -1,9 +1,21 @@
-export const visualTypes = ["circuit", "diagram", "process", "comparison", "chart", "callout"] as const;
+import type { BRAKING_PHASES } from "../prototype/braking-motion.mjs";
+import type { ECLIPSE_PHASES } from "../prototype/eclipse-motion.mjs";
+
+export const visualTypes = ["circuit", "diagram", "process", "comparison", "chart", "callout", "braking-distance", "solar-eclipse"] as const;
 export type VisualType = typeof visualTypes[number];
 export type ReviewFlag = { code: string; message: string; blocking: boolean };
 export type Scene = {
   id: string; title: string; narration: string; estimatedDurationMs: number;
-  visual: { type: VisualType; parameters: { description: string; mode?: string; labels?: string[] } };
+  visual: {
+    type: VisualType;
+    parameters: {
+      description: string;
+      mode?: string;
+      labels?: string[];
+      brakingPhase?: keyof typeof BRAKING_PHASES;
+      eclipsePhase?: keyof typeof ECLIPSE_PHASES;
+    };
+  };
   cues: { id: string; phrase: string; action: string }[];
   reviewFlags: ReviewFlag[];
 };
@@ -16,7 +28,7 @@ export type StoryboardJob = {
   id: string; projectId: string; type: "storyboard" | "storyboard_revision";
   status: "queued" | "running" | "succeeded" | "failed";
   stage: "queued" | "generating" | "ready" | "failed";
-  input: { sourceDraftRevision: number; expectedStoryboardVersionId: string | null; mode: "sample" | "live"; targetSceneId?: string; instruction?: string };
+  input: { sourceDraftRevision: number; expectedStoryboardVersionId: string | null; mode: "sample" | "live"; targetSceneId?: string; instruction?: string; revisionBaseStoryboardVersionId?: string };
   result: { storyboardVersionId: string; becameCurrent: boolean } | null;
   failure: { code: string; message: string; retryable: boolean } | null;
 };

@@ -17,16 +17,6 @@ const beatDetails: Record<TeachingBeat, { title: string; description: string }> 
   recap: { title: "Key Takeaway", description: "Summarize the core rule in one clear sentence." },
 };
 
-function FormatTraces() {
-  return <svg className="idea-format-traces" viewBox="0 0 420 620" preserveAspectRatio="xMidYMid slice"
-    fill="none" aria-hidden="true" focusable="false">
-    <path d="M260 112q-78 57 -23 131t214 -11M255 266q54 -66 180 -108M-24 510l43 -23 102 36 125 -86 121 36 79 -53" stroke="#bc8df8" strokeWidth="1.5" />
-    <path d="m-30 565 48 -20 110 26 117 -66 125 26 78 -44" stroke="#6d36c4" strokeWidth="1.5" strokeDasharray="6 6"/>
-    <circle cx="246" cy="437" r="5" stroke="#bc8df8" strokeWidth="2"/>
-    <circle cx="367" cy="473" r="4" fill="#bc8df8" />
-  </svg>;
-}
-
 export function FormatPicker({ chosen, onChoose, heading = "Use a format", workspace = false }: {
   chosen: ExplainerFormat | null; onChoose: (format: ExplainerFormat | null) => void; heading?: string; workspace?: boolean;
 }) {
@@ -64,23 +54,21 @@ export function FormatPicker({ chosen, onChoose, heading = "Use a format", works
   }
 
   if (workspace) {
-    const active = page?.items.find(item => item.sourceStoryboardVersionId === chosen?.sourceStoryboardVersionId);
     return <section className="idea-format-panel" aria-label="Reusable explainer formats">
       <div className="idea-format-heading">
         <span className="idea-format-status">{chosen ? "Active format" : "Blank format"}</span>
         {chosen && <button className="idea-text-button" type="button" onClick={() => onChoose(null)}>Blank format</button>}
       </div>
-      <h2>{active?.title ?? (chosen ? "Saved format" : "Blank format")}</h2>
-      <label className="idea-format-select">
-        <span className="idea-sr-only">Switch saved format</span>
-        <select value={chosen?.sourceStoryboardVersionId ?? ""} disabled={!page}
-          onChange={event => onChoose(page?.items.find(item => item.sourceStoryboardVersionId === event.target.value) ?? null)}>
-          <option value="">Choose a saved format</option>
-          {chosen && !active && <option value={chosen.sourceStoryboardVersionId}>Saved format</option>}
-          {page?.items.map(item => <option key={item.sourceStoryboardVersionId} value={item.sourceStoryboardVersionId}>{item.title}</option>)}
-        </select>
-        <LibraryIcon name="chevron" />
-      </label>
+      <h2>Choose a teaching structure</h2>
+      {page?.items.length ? <ul className="idea-format-choices">{page.items.map(item => {
+        const selected = item.sourceStoryboardVersionId === chosen?.sourceStoryboardVersionId;
+        return <li key={item.sourceStoryboardVersionId}>
+          <button type="button" className="button" aria-pressed={selected} onClick={() => onChoose(item)}>
+            <span><strong>{item.title}</strong><small>{item.beats.map(beat => beatLabel[beat]).join(" → ")}</small></span>
+            {selected && <LibraryIcon name="check" />}
+          </button>
+        </li>;
+      })}</ul> : null}
       {error && <p className="notice" role="alert">{error}</p>}
       {!page && (error ? <button type="button" className="button" onClick={() => setRetry(n => n + 1)}>Reload formats</button>
         : <p role="status">Loading your formats…</p>)}
@@ -96,7 +84,6 @@ export function FormatPicker({ chosen, onChoose, heading = "Use a format", works
         </li>)}</ol>
       </>}
       <p className="idea-format-info">Only the teaching structure is applied. Your topic stays in place.</p>
-      <FormatTraces />
     </section>;
   }
 
@@ -218,12 +205,12 @@ function PlanningPanel({ projectUrl, revision, idea, busy, onApply, onLoadDraft,
       {thread && !thread.items.length && <p className="idea-planning-empty">Ask about your audience, learning goal, or pacing. The assistant uses the topic you type.</p>}
       {thread?.items.length ? <ol className="planning-thread" aria-label="Planning messages">
         {thread.items.map(item => <li key={item.id} data-role={item.role}>
-          <strong className="idea-message-author">{item.role === "assistant" ? "TeachScene AI" : "You"}</strong>
+          <strong className="idea-message-author">{item.role === "assistant" && <LibraryIcon name="spark" />}{item.role === "assistant" ? "TeachScene Assistant" : "You"}</strong>
           {item.sourceDraftRevision !== revision && <small className="context">Earlier saved idea</small>}
           <p>{item.text}</p>
           {item.role === "assistant" && item.sourceDraftRevision === revision && (
-            <div className="idea-add-note"><button type="button" className="button" disabled={busy} onClick={() => onApply(item.text)}>
-              <LibraryIcon name="plus" />Add to explanation
+            <div className="idea-add-note"><button type="button" className="button" disabled={busy || idea.explanation.includes(item.text)} onClick={() => onApply(item.text)}>
+              <LibraryIcon name={idea.explanation.includes(item.text) ? "check" : "plus"} />{idea.explanation.includes(item.text) ? "Added" : "Add to explanation"}
             </button></div>
           )}
         </li>)}

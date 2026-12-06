@@ -1,3 +1,4 @@
+import {makeCancelSignal} from '@remotion/renderer';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
@@ -8,13 +9,21 @@ import {applyCaptionEdits, captionPatches, readCaptionSource} from './caption-ed
 import {buildTimeline, NarrationDurationError, validateStoryboard} from './timeline.mjs';
 
 let finished = false;
+const controller = new AbortController();
+const {signal} = controller;
+const {cancel, cancelSignal} = makeCancelSignal();
+signal.addEventListener('abort', cancel, {once: true});
+process.on('message', message => {
+  if (message.cancel) controller.abort();
+});
 process.on('disconnect', () => { if (!finished) process.exit(1); });
 
-process.once('message', async ({storyboard, caption, directory}) => {
+process.once('message', async ({storyboard, caption, directory, narration}) => {
   const report = (message) => process.send(message);
   let stage = caption ? 'timing' : 'narrating';
   const progress = (value = null) => report({stage, progressPercent: value});
   try {
+    signal.throwIfAborted();
     const audio = join(directory, 'audio');
     await mkdir(audio, {recursive: true});
     let timeline;
@@ -25,7 +34,7 @@ process.once('message', async ({storyboard, caption, directory}) => {
       const source = await readCaptionSource(caption.mediaRoot, caption.fileKey);
       if (source.hash !== caption.timelineHash) throw new Error('The approved caption timeline has changed.');
       const hash = createHash('sha256');
-      for await (const chunk of createReadStream(source.videoPath)) hash.update(chunk);
+      for await (const chunk of createReadStream(source.videoPath, {signal})) hash.update(chunk);
       if (hash.digest('hex') !== caption.sha256) throw new Error('The original video has changed.');
       timeline = applyCaptionEdits(source.timeline, caption.edits);
       patches = captionPatches(source.timeline, timeline);
@@ -34,22 +43,24 @@ process.once('message', async ({storyboard, caption, directory}) => {
       validateStoryboard(storyboard);
       const inputs = join(directory, 'inputs');
       await mkdir(inputs, {recursive: true});
+      const speech = narration ? { ...narration, speechProvider: 'elevenlabs', elevenKey: process.env.ELEVENLABS_API_KEY?.trim() } : null;
+      if (speech && !speech.elevenKey) throw new Error('The ElevenLabs API key is missing.');
       const tracks = [];
       for (const scene of storyboard.scenes) {
-        tracks.push(await narrateScene(scene, scene.id, audio, inputs, null));
+        tracks.push(await narrateScene(scene, scene.id, audio, inputs, speech, signal));
       }
       stage = 'timing';
       progress();
       timeline = buildTimeline(storyboard, tracks);
     }
-    await writeFile(join(directory, 'timeline.json'), JSON.stringify(timeline));
+    await writeFile(join(directory, 'timeline.json'), JSON.stringify(timeline), {signal});
 
     stage = 'rendering';
     progress(0);
     const staged = join(directory, 'rendering.mp4');
     let lastPercent = 0;
     const renderOptions = {
-      browserExecutable: browserPath(),
+      browserExecutable: browserPath(), signal, cancelSignal,
       onProgress: ({progress: fraction}) => {
         const percent = Math.min(99, Math.floor(fraction * 100));
         if (percent > lastPercent) {
@@ -63,18 +74,20 @@ process.once('message', async ({storyboard, caption, directory}) => {
 
     stage = 'verifying';
     progress();
-    const media = await verifyVideo(staged, timeline, directory);
+    const media = await verifyVideo(staged, timeline, directory, signal);
     const hash = createHash('sha256');
-    for await (const chunk of createReadStream(staged)) hash.update(chunk);
+    for await (const chunk of createReadStream(staged, {signal})) hash.update(chunk);
     const {size} = await stat(staged);
+    signal.throwIfAborted();
     await rename(staged, join(directory, 'video.mp4'));
     report({ready: {
       durationMs: Math.round(media.durationSeconds * 1000), width: media.width, height: media.height,
       fps: media.fps, bytes: size, sha256: hash.digest('hex'),
     }});
   } catch (error) {
+    if (signal.aborted) return;
     process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
-    report({failed: true, durationOutsideRange: error instanceof NarrationDurationError});
+    report({failed: true, durationOutsideRange: error instanceof NarrationDurationError, narrationFailed: Boolean(narration && stage === 'narrating')});
     process.exitCode = 1;
   } finally {
     finished = true;

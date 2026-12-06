@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProjectListingItem, ProjectPage, ProjectStage } from "./project-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
 import { projectHref, projectsApi, useCreateExplainer } from "./create-explainer.js";
+import { videoScreenHref } from "./video-links.js";
 import { LibraryIcon } from "./library-icons.js";
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -60,6 +61,8 @@ function VideoStill({ videoId }: { videoId: string }) {
 function ProjectCard({ item, onDelete }: { item: ProjectListingItem; onDelete: () => void }) {
   const { stage } = item;
   const appearance = stages[stage];
+  const hasRenderTask = stage === "attention" || stage === "queued" || stage === "rendering";
+  const videoAction = hasRenderTask ? "Open previous video" : "Edit video";
   return <li className="library-card" data-stage={stage}>
     <div className="library-card-visual">
       {stage === "ready" && item.latestReadyVideoVersionId && <VideoStill key={item.latestReadyVideoVersionId} videoId={item.latestReadyVideoVersionId} />}
@@ -98,10 +101,9 @@ function ProjectCard({ item, onDelete }: { item: ProjectListingItem; onDelete: (
       </div>
       <time className="library-project-date" dateTime={item.updatedAt} title={dates.format(new Date(item.updatedAt))}>Updated {updatedLabel(item.updatedAt)}</time>
       <div className="library-card-footer">
-        {stage === "attention" && item.latestReadyVideoVersionId && <p className="library-prior-version">Previous video available</p>}
         {item.latestReadyVideoVersionId && <a className="button primary library-card-action"
-          href={`${projectHref(item.id)}?edit=${encodeURIComponent(item.latestReadyVideoVersionId)}`}
-          aria-label={`Edit video: ${item.title}`}><LibraryIcon name="edit" />Edit video</a>}
+          href={videoScreenHref(item.id, hasRenderTask ? "previous" : "video", item.latestReadyVideoVersionId)}
+          aria-label={videoAction + ": " + item.title}><LibraryIcon name={hasRenderTask ? "play" : "edit"} />{videoAction}</a>}
         <a className={`button library-card-action${stage === "ready" && !item.latestReadyVideoVersionId ? " primary" : ""}`} href={projectHref(item.id)}
           aria-label={`${appearance.action}: ${item.title}`}><LibraryIcon name={appearance.icon} />{appearance.action}</a>
       </div>

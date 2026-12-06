@@ -1,7 +1,18 @@
+export const voiceLabels = { sarah: "Sarah", george: "George", windows: "Windows narrator" } as const;
+export type VoicePreset = keyof typeof voiceLabels;
+export type NarrationOptions = {
+  defaultVoice: VoicePreset;
+  voices: { id: VoicePreset; label: string; previewUrl: string | null }[];
+};
+
+export function isVoicePreset(value: unknown): value is VoicePreset {
+  return typeof value === "string" && Object.hasOwn(voiceLabels, value);
+}
+
 export type VideoVersion = {
   id: string; projectId: string; storyboardVersionId: string; renderJobId: string;
   parentVideoVersionId: string | null; durationMs: number; width: number; height: number;
-  fps: number; bytes: number; approvedAt: string; mimeType: "video/mp4"; streamUrl: string; downloadUrl: string;
+  voicePreset: VoicePreset; fps: number; bytes: number; approvedAt: string; mimeType: "video/mp4"; streamUrl: string; downloadUrl: string;
 };
 export type VideoPage = { items: VideoVersion[]; nextCursor: string | null };
 
@@ -20,7 +31,7 @@ export type RenderJob = {
   status: "queued" | "running" | "succeeded" | "failed";
   stage: RenderStage;
   progressPercent: number | null;
-  input: { storyboardVersionId: string; voicePreset: "windows"; baseVideoVersionId?: string };
+  input: { storyboardVersionId: string; voicePreset: VoicePreset; baseVideoVersionId?: string; sourceVideoVersionId?: string };
   result: { videoVersionId: string; becameLatestReady: boolean } | null;
   failure: { code: string; message: string; retryable: boolean } | null;
 };

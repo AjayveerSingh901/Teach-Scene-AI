@@ -52,7 +52,7 @@ export const storyboardRevisionMigration = `
 `;
 
 type Generation = { baseDraftRevision: number; expectedStoryboardVersionId: string | null };
-type Revision = { baseStoryboardVersionId: string; instruction: string; targetSceneId: string | null };
+type Revision = { baseStoryboardVersionId: string; expectedCurrentStoryboardVersionId?: string | null; instruction: string; targetSceneId: string | null };
 
 type Transaction = <T>(operation: () => T) => T;
 
@@ -67,7 +67,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
       AND json_extract(result_json, '$.becameCurrent') = 0
     ORDER BY created_at_ms DESC, id DESC`);
   const activeForRevision = db.prepare(`SELECT * FROM storyboard_jobs WHERE project_id = ? AND source_draft_revision = ?
-    AND expected_storyboard_id IS ? AND instruction IS ? AND target_scene_id IS ? AND mode = 'live' AND status IN ('queued','running') LIMIT 1`);
+    AND expected_storyboard_id IS ? AND revision_base_id IS ? AND instruction IS ? AND target_scene_id IS ? AND mode = 'live' AND status IN ('queued','running') LIMIT 1`);
   const claimable = db.prepare(`SELECT id FROM storyboard_jobs WHERE status = 'queued'
     OR (status = 'running' AND lease_until_ms <= ?) ORDER BY created_at_ms, id LIMIT 1`);
   const claim = db.prepare(`UPDATE storyboard_jobs SET status = 'running', claim_token = ?, lease_until_ms = ?
@@ -84,8 +84,8 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     WHERE project_id = ? AND revision = ?`);
   const draftRevision = db.prepare("SELECT current_draft_revision FROM projects WHERE id = ?");
   const insertJob = db.prepare(`INSERT INTO storyboard_jobs
-    (id, project_id, source_draft_revision, expected_storyboard_id, mode, model, status, created_at_ms, instruction, target_scene_id)
-    VALUES (?,?,?,?,?,?,'queued',?,?,?)`);
+    (id, project_id, source_draft_revision, expected_storyboard_id, mode, model, status, created_at_ms, instruction, target_scene_id, revision_base_id)
+    VALUES (?,?,?,?,?,?,'queued',?,?,?,?)`);
   const selectKey = db.prepare(`SELECT request_hash,response_json,location FROM idempotency_records
     WHERE operation = ? AND scope_id = ? AND key = ?`);
   const saveKey = db.prepare(`INSERT INTO idempotency_records
@@ -98,6 +98,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     return {
       id: String(row.id), projectId: String(row.project_id), type: row.instruction === null ? "storyboard" : "storyboard_revision", status, stage: stage[status],
       input: { sourceDraftRevision: Number(row.source_draft_revision), expectedStoryboardVersionId: row.expected_storyboard_id as string | null,
+        ...(row.revision_base_id ? { revisionBaseStoryboardVersionId: String(row.revision_base_id) } : {}),
         mode: row.mode as StoryboardJob["input"]["mode"], ...(row.target_scene_id ? { targetSceneId: String(row.target_scene_id) } : {}),
         ...(typeof row.instruction === "string" ? { instruction: row.instruction } : {}) },
       result: row.result_json ? JSON.parse(String(row.result_json)) : null,
@@ -121,7 +122,11 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
       }
       const project = getProject(projectId);
       if (!project) throw new StoryboardError("PROJECT_NOT_FOUND", "This project could not be found.");
-      const expected = "instruction" in input ? input.baseStoryboardVersionId : input.expectedStoryboardVersionId;
+      const revisionBase = "instruction" in input ? input.baseStoryboardVersionId : null;
+      const expected = "instruction" in input
+        ? input.expectedCurrentStoryboardVersionId === undefined ? input.baseStoryboardVersionId : input.expectedCurrentStoryboardVersionId
+        : input.expectedStoryboardVersionId;
+      const storedBase = revisionBase === expected ? null : revisionBase;
       if (project.currentStoryboardVersionId !== expected ||
           ("baseDraftRevision" in input && project.draftRevision !== input.baseDraftRevision)) {
         throw new StoryboardError("STORYBOARD_VERSION_CONFLICT", "The saved idea or storyboard changed. Reopen the project and try again.");
@@ -139,10 +144,10 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
       const instruction = "instruction" in input ? input.instruction : null;
       const sceneId = "instruction" in input ? input.targetSceneId : null;
       const now = Date.now();
-      let row = activeForRevision.get(projectId, project.draftRevision, expected, instruction, sceneId);
+      let row = activeForRevision.get(projectId, project.draftRevision, expected, storedBase, instruction, sceneId);
       if (!row) {
         const id = randomUUID();
-        insertJob.run(id, projectId, project.draftRevision, expected, config.mode, config.model, now, instruction, sceneId);
+        insertJob.run(id, projectId, project.draftRevision, expected, config.mode, config.model, now, instruction, sceneId, storedBase);
         row = job.get(id);
       }
       if (!row) throw new Error("The storyboard job was not recorded.");
@@ -182,8 +187,8 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
           input: { kind: draft.input_kind as ProjectDraft["input"]["kind"], text: String(draft.input_text) },
           ...(typeof draft.explanation === "string" ? { explanation: draft.explanation } : {}),
           ...(draft.format_json ? { format: JSON.parse(String(draft.format_json)) } : {}) };
-        const parent = input.type === "storyboard_revision" && input.input.expectedStoryboardVersionId
-          ? getVersion(input.input.expectedStoryboardVersionId) : undefined;
+        const parentId = input.input.revisionBaseStoryboardVersionId ?? input.input.expectedStoryboardVersionId;
+        const parent = input.type === "storyboard_revision" && parentId ? getVersion(parentId) : undefined;
         if (input.type === "storyboard_revision" && !parent) throw new Error("Missing storyboard revision base.");
         const content = parent
           ? await reviseStoryboard(parent, source, String(row.instruction), input.input.targetSceneId, String(row.model), signal.signal)

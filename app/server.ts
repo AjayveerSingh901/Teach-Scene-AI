@@ -111,7 +111,8 @@ const server = createServer((request, response) => {
   const validProjectId = projectIdPattern.test(projectId);
   const videoRequest = path.startsWith("/api/v1/videos/") || /^\/api\/v1\/projects\/[^/]+\/videos$/.test(path);
   const studioPage = path === "/studio" || path === "/studio/templates" || path === "/studio/settings";
-  const projectRequest = path === "/api/v1/template-settings" || path === "/api/v1/explainer-formats" || path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
+  const projectRequest = path === "/api/v1/narration-voices" || path.startsWith("/api/v1/narration-voices/") ||
+    path === "/api/v1/template-settings" || path === "/api/v1/explainer-formats" || path === "/api/v1/projects" || path.startsWith("/api/v1/projects/") ||
     path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
   let projectUnavailable = Boolean(projectPage && !validProjectId);
   if (validProjectId || studioPage || videoRequest || projectRequest) {

@@ -21,11 +21,11 @@ export function browserPath() {
   ].find((path) => path && existsSync(path)) ?? null;
 }
 
-export async function verifyVideo(file, timeline, output) {
+export async function verifyVideo(file, timeline, output, signal) {
   const ffmpegBin = dirname(require.resolve('@remotion/compositor-win32-x64-msvc'));
   const {stdout} = await exec(join(ffmpegBin, 'ffprobe.exe'), [
     '-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file,
-  ], {windowsHide: true});
+  ], {windowsHide: true, signal});
   const {streams, format} = JSON.parse(stdout);
   const video = streams.find((item) => item.codec_type === 'video');
   const audio = streams.find((item) => item.codec_type === 'audio');
@@ -51,11 +51,11 @@ export async function verifyVideo(file, timeline, output) {
     await exec(ffmpeg, [
       '-v', 'error', '-y', '-ss', ((frame - 0.25) / FPS).toFixed(6), '-i', file,
       '-frames:v', '1', '-update', '1', join(output, label + '.png'),
-    ], {windowsHide: true});
+    ], {windowsHide: true, signal});
     const {stdout: rgb} = await exec(ffmpeg, [
       '-v', 'error', '-i', join(output, label + '.png'),
       '-vf', 'crop=2:2:224:720,scale=1:1', '-pix_fmt', 'rgb24', '-c:v', 'rawvideo', '-f', 'image2pipe', '-',
-    ], {encoding: 'buffer', windowsHide: true});
+    ], {encoding: 'buffer', windowsHide: true, signal});
     if (rgb.length !== 3) throw new Error('Could not inspect the switch wire color.');
     cueSamples.push({label, frame, rgb: [...rgb], energized: rgb[1] - rgb[0] > 60 && rgb[1] > 180});
   }
@@ -66,40 +66,42 @@ export async function verifyVideo(file, timeline, output) {
     codecs: {video: video.codec_name, audio: audio.codec_name}, cueSamples};
 }
 
-export async function copyVideoAudio(silentVideo, baseVideo, output) {
+export async function copyVideoAudio(silentVideo, baseVideo, output, signal) {
   const ffmpegBin = dirname(require.resolve('@remotion/compositor-win32-x64-msvc'));
   await exec(join(ffmpegBin, 'ffmpeg.exe'), [
     '-v', 'error', '-y', '-i', silentVideo, '-i', baseVideo,
     '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', output,
-  ], {windowsHide: true});
+  ], {windowsHide: true, signal});
 }
 
-export async function renderCaptionVideo(baseVideo, timeline, patches, output, assetsDir, {browserExecutable, onProgress}) {
+export async function renderCaptionVideo(baseVideo, timeline, patches, output, assetsDir, {browserExecutable, onProgress, cancelSignal, signal}) {
   const sourceName = 'base.mp4';
   const stagedSource = join(assetsDir, sourceName);
   const renderedPath = join(dirname(output), 'video-only.mp4');
   await copyFile(baseVideo, stagedSource);
   try {
     const serveUrl = await bundle({entryPoint, publicDir: assetsDir});
+    signal?.throwIfAborted();
     const inputProps = {sourceName, kind: timeline.kind ?? 'circuit', durationInFrames: timeline.durationInFrames, patches};
-    const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable});
+    const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable, cancelSignal});
     await renderMedia({
       serveUrl, composition, inputProps, codec: 'h264', muted: true, imageFormat: 'png', crf: 16,
-      outputLocation: renderedPath, browserExecutable, concurrency: 4, onProgress,
+      outputLocation: renderedPath, browserExecutable, concurrency: 4, onProgress, cancelSignal,
     });
-    await copyVideoAudio(renderedPath, stagedSource, output);
+    await copyVideoAudio(renderedPath, stagedSource, output, signal);
   } finally {
     await Promise.allSettled([unlink(stagedSource), unlink(renderedPath)]);
   }
 }
 
-export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress}) {
+export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress, cancelSignal, signal}) {
   serveUrl ??= await bundle({entryPoint, publicDir: assetsDir});
+  signal?.throwIfAborted();
   const inputProps = {timeline};
-  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable});
+  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal});
   await renderMedia({
     serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
-    outputLocation: file, browserExecutable, concurrency: 4, onProgress,
+    outputLocation: file, browserExecutable, concurrency: 4, onProgress, cancelSignal,
   });
   return serveUrl;
 }

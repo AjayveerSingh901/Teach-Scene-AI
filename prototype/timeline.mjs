@@ -1,3 +1,5 @@
+import {isEclipsePhase} from './eclipse-motion.mjs';
+import {isBrakingPhase} from './braking-motion.mjs';
 export const FPS = 30;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
@@ -25,7 +27,9 @@ export function validateStoryboard(storyboard) {
       throw new Error('Provide a title and three to eight custom scenes.');
     }
     for (const [index, scene] of storyboard.scenes.entries()) {
-      if (scene.id !== 'scene_' + (index + 1) || !['diagram', 'process'].includes(scene.visualType) ||
+      if (scene.id !== 'scene_' + (index + 1) || !['diagram', 'process', 'braking-distance', 'solar-eclipse'].includes(scene.visualType) ||
+          (scene.visualType === 'solar-eclipse' && !isEclipsePhase(scene.eclipsePhase)) ||
+          (scene.visualType === 'braking-distance' && !isBrakingPhase(scene.brakingPhase)) ||
           typeof scene.title !== 'string' || !scene.title.trim() || typeof scene.narration !== 'string' || !words(scene.narration).length ||
           (scene.cue !== undefined && (typeof scene.cue !== 'string' || occurrences(words(scene.narration), scene.cue).length !== 1)) ||
           (scene.labels !== undefined && (!Array.isArray(scene.labels) || scene.labels.length < 2 || scene.labels.length > 4 ||

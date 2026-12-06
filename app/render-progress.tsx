@@ -1,17 +1,18 @@
+import { videoScreenHref } from "./video-links.js";
 import { useEffect, useRef, useState } from "react";
 import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import type { Project } from "./project-types.js";
-import type { RenderJob, RenderStage } from "./render-types.js";
+import { voiceLabels, type RenderJob, type RenderStage, type VoicePreset } from "./render-types.js";
 
 const steps = [
-  ["queued", "Queued"],
-  ["narrating", "Generating narration"],
-  ["timing", "Syncing motion and captions"],
-  ["rendering", "Rendering video"],
-  ["verifying", "Checking video"],
+  ["queued", "Queued", "Queued"],
+  ["narrating", "Generating narration", "Narration"],
+  ["timing", "Syncing motion and captions", "Motion & captions"],
+  ["rendering", "Rendering video", "Rendering"],
+  ["verifying", "Checking video", "Verification"],
 ] as const;
-const stageLabel: Record<RenderStage, string> = { ...Object.fromEntries(steps), ready: "Video ready" } as Record<RenderStage, string>;
+const stageLabel: Record<RenderStage, string> = { ...Object.fromEntries(steps.map(([stage, label]) => [stage, label])), ready: "Video ready" } as Record<RenderStage, string>;
 
 export function useRenderApproval(projectUrl: string, initialJob: RenderJob | null) {
   const [job, setJob] = useState(initialJob);
@@ -33,8 +34,13 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
         });
         if (controller.signal.aborted) return;
         setNotice("");
-        setJob(next);
-        if (next.status === "queued" || next.status === "running") timer = window.setTimeout(poll, 1000);
+        setJob(current => {
+          if (current?.id !== next.id || next.attempt < current.attempt) return current;
+          if (next.attempt > current.attempt || current.status === "queued" || current.status === "running") return next;
+          return current;
+        });
+        // Effect cleanup stops polling when the displayed attempt becomes terminal.
+        timer = window.setTimeout(poll, 1000);
       } catch {
         if (controller.signal.aborted) return;
         setNotice("Couldn’t check render progress. The studio will try again.");
@@ -45,21 +51,23 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [jobId]);
 
-  async function submit(url: string, body: string) {
-    if (submittingNow.current || active) return;
+  async function submit(url: string, body: string, onAccepted?: (job: RenderJob) => void, allowActive = false) {
+    if (submittingNow.current || (active && !allowActive)) return;
     submittingNow.current = true;
     setSubmitting(true);
     setNotice("");
     if (request.current?.url !== url || request.current.body !== body) request.current = { url, body, key: crypto.randomUUID() };
     try {
-      setJob(await readApi<RenderJob>(url, {
+      const accepted = await readApi<RenderJob>(url, {
         method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": request.current.key },
         body, signal: AbortSignal.timeout(8000),
-      }));
+      });
+      onAccepted?.(accepted);
+      setJob(current => current?.id === accepted.id && current.attempt > accepted.attempt ? current : accepted);
       request.current = null;
     } catch (error) {
       setNotice(errorMessage(error));
-      if (error instanceof ApiError && error.code === "JOB_NOT_RETRYABLE") {
+      if (error instanceof ApiError && (error.code === "JOB_NOT_RETRYABLE" || error.code === "RENDER_CANCEL_CONFLICT")) {
         request.current = null;
         try {
           const latest = await readApi<Project>(projectUrl, { signal: AbortSignal.timeout(8000) });
@@ -74,20 +82,49 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
     }
   }
   return { job, active, submitting, notice,
-    track: (next: RenderJob) => { setNotice(""); setJob(next); },
-    approve: (storyboardVersionId: string) => submit(projectUrl + "/render-jobs", JSON.stringify({ storyboardVersionId })),
-    retry: () => {
+    approve: (storyboardVersionId: string, voicePreset: VoicePreset, onAccepted: (job: RenderJob) => void) =>
+      submit(projectUrl + "/render-jobs", JSON.stringify({ storyboardVersionId, voicePreset }), onAccepted),
+    rerender: (sourceVideoVersionId: string, onAccepted: (job: RenderJob) => void) =>
+      submit(projectUrl + "/rerender-jobs", JSON.stringify({ sourceVideoVersionId }), onAccepted),
+    cancel: () => {
+      if (!active || !job) return;
+      return submit("/api/v1/jobs/" + job.id + "/cancel", JSON.stringify({ expectedAttempt: job.attempt }), undefined, true);
+    },
+    retry: (onAccepted?: (job: RenderJob) => void) => {
       if (job?.status !== "failed" || !job.failure?.retryable) return;
-      return submit("/api/v1/jobs/" + job.id + "/retry", JSON.stringify({ expectedAttempt: job.attempt }));
+      return submit("/api/v1/jobs/" + job.id + "/retry", JSON.stringify({ expectedAttempt: job.attempt }), onAccepted);
     },
   };
+}
+
+function RenderStages({ job, compact = false }: { job: RenderJob; compact?: boolean }) {
+  const captionRender = job.type === "caption_render";
+  const visibleSteps = captionRender ? steps.filter(([stage]) => stage !== "narrating") : steps;
+  const currentStep = visibleSteps.findIndex(([stage]) => stage === job.stage);
+  return (
+    <ol className={compact ? "render-checklist" : "render-steps"} aria-label="Rendering stages">
+      {visibleSteps.map(([stage, label, shortLabel], index) => {
+        const current = index === currentStep;
+        const done = index < currentStep;
+        const state = done ? compact ? "Done" : "Complete" : current && job.status === "failed" ? "Stopped" :
+          current && job.status === "running" ? "In progress" : "Waiting";
+        return (
+          <li key={stage} aria-current={current ? "step" : undefined} data-state={state}>
+            <span className={compact ? "render-checklist-label" : undefined}>
+              {compact && (done ? <LibraryIcon name="check" /> : <span className="render-step-dot" aria-hidden="true" />)}
+              {captionRender && stage === "timing" ? compact ? "Caption timing" : "Preparing saved caption timing" : compact ? shortLabel : label}
+            </span>
+            <span className={compact ? "render-checklist-state" : "context"}>{state}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 export function RenderProgress({ job, notice }: { job: RenderJob | null; notice: string }) {
   if (!job && !notice) return null;
   const captionRender = job?.type === "caption_render";
-  const visibleSteps = captionRender ? steps.filter(([stage]) => stage !== "narrating") : steps;
-  const currentStep = visibleSteps.findIndex(([stage]) => stage === job?.stage);
   const headline = job?.status === "failed" ? "Render failed" : captionRender && job.stage === "timing" ? "Preparing saved caption timing" : job && stageLabel[job.stage];
   return (
     <section className="panel render-progress" aria-label="Video generation">
@@ -98,15 +135,7 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
       {job?.status === "succeeded" ? <p className="description">The finished MP4 was verified and saved locally.</p> : job && (
         <>
         <h3>Processing pipeline</h3>
-        <ol className="render-steps">
-          {visibleSteps.map(([stage, label], index) => (
-            <li key={stage} aria-current={index === currentStep ? "step" : undefined}>
-              <span>{captionRender && stage === "timing" ? "Preparing saved caption timing" : label}</span>
-              <span className="context">{index < currentStep ? "Complete" : index === currentStep ?
-                job.status === "failed" ? "Stopped" : job.status === "queued" ? "Waiting" : "In progress" : "Waiting"}</span>
-            </li>
-          ))}
-        </ol>
+        <RenderStages job={job} />
         </>
       )}
       {job?.status === "running" && job.progressPercent !== null && (
@@ -118,15 +147,15 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
   );
 }
 
-export function RenderScreen({ title, job, notice, videoId, retrying, canReviseStoryboard, onBack, onPreview, onRetry, onRevise }: {
+export function RenderScreen({ title, job, notice, videoId, retrying, canReviseStoryboard, onBack, onPreview, onRetry, onRevise, onCancel }: {
   title: string; job: RenderJob; notice: string; videoId: string | null; retrying: boolean; canReviseStoryboard: boolean;
-  onBack: () => void; onPreview: () => void; onRetry: () => void; onRevise: () => void;
+  onBack: () => void; onPreview: () => void; onRetry: () => void; onRevise: () => void; onCancel: () => void;
 }) {
   const failed = job.status === "failed";
   if (failed) return (
     <section className="video-preview render-recovery delivery-render">
       <div className="dashboard-heading">
-        <div><p className="delivery-eyebrow">Render recovery</p><h1>{title}</h1></div>
+        <div><p className="delivery-eyebrow">Video</p><h1>{title}</h1></div>
         <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
       </div>
       <div className="render-layout">
@@ -139,7 +168,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
             {notice && <p className="notice" role="alert">{notice}</p>}
             {job.failure?.retryable ? <>
               <button type="button" className="button primary" disabled={retrying} onClick={onRetry}>
-                {retrying ? "Queuing retry…" : "Retry render"}
+                {retrying ? "Queuing render…" : "Retry render"}
               </button>
               <p className="description">{job.type === "caption_render" ? "Start again from the saved video and caption edits." : "Start again from the approved storyboard."}</p>
             </> : <>
@@ -156,42 +185,62 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
           <p className="description">You can still play or download your last verified export.</p>
           <div className="form-actions">
             <button type="button" className="button" onClick={onPreview}>Open previous video</button>
+            <a className="button primary" href={videoScreenHref(job.projectId, "share", videoId)}>Share previous video</a>
             <a className="button" href={"/api/v1/videos/" + videoId + "/download"} download>Download previous MP4</a>
           </div>
         </aside>}
       </div>
     </section>
   );
+  const captionRender = job.type === "caption_render";
+  const label = captionRender && job.stage === "timing" ? "Preparing saved caption timing" : stageLabel[job.stage];
+  const percent = job.status === "running" ? job.progressPercent : null;
   return (
-    <section className="video-preview delivery-render">
-      <div className="dashboard-heading">
-        <div>
-          <p className="delivery-eyebrow">Rendering · Video &amp; Share</p>
-          <h1>{title}</h1>
-        </div>
-        <button type="button" className="button" onClick={onBack}>View storyboard for this render</button>
-      </div>
-      <div className="render-layout">
-        <div className="delivery-render-stage">
-          <div className="delivery-render-mark"><LibraryIcon name="progress" />9:16 · Vertical</div>
-          <RenderProgress job={job} notice={notice} />
-          <p className="description">You can return to My videos while your video renders.</p>
-        </div>
-        <aside className="panel render-specs">
-          <h2>Delivery</h2>
-          <dl className="video-specs">
-            <div><dt>Format</dt><dd>Vertical MP4</dd></div>
-            <div><dt>Resolution</dt><dd>1080 × 1920</dd></div>
-            <div><dt>Frame rate</dt><dd>30 fps</dd></div>
-          </dl>
-          <div className="delivery-unavailable" aria-label="Actions available after verification">
-            <button type="button" className="button primary" disabled>Download MP4</button>
-            <button type="button" className="button" disabled>Edit captions</button>
-            <button type="button" className="button" disabled>Share video</button>
+    <section className="delivery-rendering" aria-labelledby="rendering-heading">
+      <div className="panel render-job-panel">
+        <header className="render-job-heading">
+          <h1 id="rendering-heading">{captionRender ? "Updating your captions" : "Rendering your video"}</h1>
+          <span className="render-format"><LibraryIcon name="portrait" />9:16 · Vertical</span>
+        </header>
+        {!captionRender && <p className="context">Narrator: {voiceLabels[job.input.voicePreset]}</p>}
+        <div className="render-current-stage">
+          <div className="render-current-heading">
+            <p role="status">{label}</p>
+            <span>{percent !== null ? percent + "%" : job.status === "queued" ? "Waiting" : "In progress"}</span>
           </div>
-          <p className="description">Preview and delivery become available after verification.</p>
-          {videoId && <button type="button" className="button" onClick={onPreview}>Open previous video</button>}
-        </aside>
+          <div className="render-track" data-indeterminate={job.status === "running" && percent === null || undefined}>
+            <progress aria-label={label + " progress"} max={100} value={job.status === "queued" ? 0 : percent ?? undefined} />
+          </div>
+        </div>
+        {job.attempt > 1 && <p className="context">Attempt {job.attempt}</p>}
+        {notice && <p className="notice" role="alert">{notice}</p>}
+        <RenderStages job={job} compact />
+      </div>
+      <aside className="panel render-illustration" aria-hidden="true">
+        <div className="render-illustration-frame">
+          <svg viewBox="0 0 180 320" fill="none">
+            <circle cx="90" cy="160" r="54" stroke="#4a4453" strokeDasharray="4 4" />
+            <circle cx="90" cy="160" r="28" stroke="#d4bbff" strokeOpacity=".45" strokeWidth="1.25" />
+            <path d="M90 118 118 170H62Z" stroke="#d4bbff" strokeOpacity=".6" strokeWidth="1.25" />
+            <path d="M42 122a64 64 0 0 1 96 0" stroke="#6d36c4" strokeLinecap="round" strokeWidth="1.5" />
+            <circle cx="90" cy="160" r="3" fill="#d4bbff" />
+          </svg>
+          <span className="render-scan" />
+        </div>
+      </aside>
+      <footer className="render-job-footer">
+        <a className="button render-back-library" href="/studio"><LibraryIcon name="back" />Back to My Videos</a>
+        <p>Your video will keep rendering if you leave.</p>
+        <button type="button" className="button render-cancel-button" disabled={retrying} onClick={onCancel}>
+          {retrying ? "Cancelling…" : "Cancel rendering"}
+        </button>
+      </footer>
+      <div className="render-job-links">
+        <button type="button" className="button delivery-text-button" onClick={onBack}>View storyboard for this render</button>
+        {videoId && <>
+          <button type="button" className="button delivery-text-button" onClick={onPreview}>Open previous video</button>
+          <a className="button delivery-text-button" href={videoScreenHref(job.projectId, "share", videoId)}>Share previous video</a>
+        </>}
       </div>
     </section>
   );

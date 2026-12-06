@@ -85,6 +85,8 @@ Local SQLite migration 8 allows caption render jobs alongside the single storybo
 
 The local SQLite workspace uses migration 7 for render recovery. A retry archives the previous failure, increments `render_jobs.attempt`, and requeues the same approved storyboard in a single transaction with its idempotency record. The worker starts from narration using a new claim token and output directory. Previous verified video records and files remain available. Checkpoint reuse is reserved for the hosted design below.
 
+Migration 17 adds `render_jobs.voice_preset` and `voice_settings_json`. Existing jobs use the Windows narrator. An ElevenLabs approval saves the voice ID and model with the job. Retries reuse those settings and read the API key from the environment. Caption-only jobs inherit the source export’s preset and settings while reusing its audio.
+
 - Claim a due queued job in a transaction. Insert the attempt with a unique ID, lease deadline and attempt number, then set that ID on the job. The running-render index enforces one active media job. Storyboard work can run while a media job is active.
 - The server accepts progress, renewal, and completion only for the current running attempt and writer identity. A stale event updates zero rows. After expiry, mark that attempt expired and make the job reclaimable together. Use new scratch paths for a new attempt.
 - A user retry with a valid new idempotency key requeues the same job after a retryable failure. Clear its failure projection when requeueing and retain attempts and checkpoints. The next claim increments the attempt number. Checkpoint reuse requires a matching input hash and verified files.
@@ -101,6 +103,8 @@ Keep WAVs, MP4s, alignment sidecars, and temporary files in private local storag
 2. Verify the final staged MP4 and write a manifest containing the proposed video ID, output key, checksum, byte count, and attempt ID. Persist the checkpoint before moving the file. Only the parent promotes it to the private media location.
 3. Promote the file on the same volume and complete the SQLite transaction described above. A ready video must have a verified artifact. On restart, compare proposed ID, size, checksum, and attempt identity before completing an interrupted promotion.
 4. Hold media referenced by a ready video or a pending or unresolved post. Keep narration while referenced by a video or a reusable checkpoint. Remove expired orphaned scratch files only after checking live leases, checkpoint references, and publish state. Report lost media using **ARTIFACT_UNAVAILABLE**.
+
+SQLite migration 18 adds `render_jobs.rerender_source_video_id` and `storyboard_jobs.revision_base_id`. A re-render records the source video and copies the saved voice settings into a new job. The original approval remains unique per storyboard version. An earlier storyboard revision can record its actual parent separately from the expected current storyboard for conflict checks.
 
 Narration reuse hashes the approved text, provider, selected voice, delivery settings and alignment format. Store the timing and the hash of the exact WAV together. Changes to visual style or caption wording can reuse speech. A spoken change regenerates the affected passage and shifts later offsets.
 

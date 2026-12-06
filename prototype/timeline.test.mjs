@@ -1,3 +1,5 @@
+import {eclipseFrame} from './eclipse-motion.mjs';
+import {brakingFrame, brakingLanes} from './braking-motion.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {original, reviseSample} from './fixtures.mjs';
@@ -90,6 +92,17 @@ test('approved directions change the animation at the cue and retain a stable fa
   assert.equal(approvedMotion({}, 9).effect, 'highlight');
 });
 
+test('slides respect the available diagram space from before the cue through the final frame', () => {
+  const limits = {horizontal: 52, vertical: 30};
+  const slide = (direction, frame) => approvedMotion({motion: 'Slide in from the ' + direction + '.'}, frame, limits).style.transform;
+  assert.equal(slide('left', -30), 'translate(-52px, 0px)');
+  assert.equal(slide('right', 0), 'translate(52px, 0px)');
+  assert.equal(slide('top', 0), 'translate(0px, -30px)');
+  assert.equal(slide('bottom', 0), 'translate(0px, 30px)');
+  assert.equal(slide('left', 9), 'translate(-13px, 0px)');
+  assert.equal(slide('left', 18), 'translate(0px, 0px)');
+});
+
 test('approved highlights select the named visible target', () => {
   const aliases = [['Water', 'first label'], ['Water vapor', 'second label'], ['Cloud', 'third label']];
   const select = (scene) => [...highlightTargets(approvedMotion(scene, 3).targetText, aliases)];
@@ -134,4 +147,81 @@ test('caption patches cover only edited frames and keep the original card on fur
   assert.deepEqual(captionPatches(second, applyCaptionEdits(second, [
     {segmentId: segment.id, text: 'Another correction.'},
   ])), []);
+});
+
+
+test('braking distance graphics follow the shared narration cue and one physical scale', () => {
+  const [slow, fast] = brakingLanes;
+  const position = (phase, time, lane, seconds = 20) => brakingFrame(phase, time, seconds, lane.speed);
+  assert.equal(position('approach', -1, slow).front, position('approach', -1, fast).front);
+  assert.ok(position('approach', 1, slow).front < position('approach', 1, fast).front);
+  assert.equal(position('reaction', -0.01, fast).showReaction, false);
+  assert.equal(position('reaction', 0, fast).showReaction, true);
+
+  const reaction = lane => position('reaction', 10, lane).front - position('reaction', 10, lane).origin;
+  const braking = lane => position('braking', 10, lane).front - position('braking', 10, lane).reactionEnd;
+  assert.ok(Math.abs(reaction(fast) / reaction(slow) - 2) < 1e-9);
+  assert.ok(Math.abs(braking(fast) / braking(slow) - 4) < 1e-9);
+  assert.equal(position('braking', 0, fast).braking, true);
+  assert.equal(position('braking', 3, slow).stopped, true);
+  assert.equal(position('braking', 3, fast).stopped, false);
+  assert.ok(Math.abs(position('braking', 1, fast, 1).front - position('braking', 10, fast).front) < 1e-9);
+  assert.equal(position('compare', -0.01, slow).showTotal, false);
+  assert.equal(position('compare', 0, slow).showTotal, true);
+  assert.equal(position('compare', 0, fast).front, position('compare', -1, fast).front);
+});
+
+test('braking phases survive cue alignment and an unsupported phase is rejected', () => {
+  const narration = 'Watch both cars approach. Compare their stopping distance when both cars reach a full stop.';
+  const phases = ['approach', 'reaction', 'braking', 'compare'];
+  const storyboard = {title: 'Stopping distance', kind: 'custom', scenes: phases.map((brakingPhase, index) => ({
+    id: 'scene_' + (index + 1), title: brakingPhase, narration, visualType: 'braking-distance', brakingPhase,
+    cue: 'stopping distance',
+  }))};
+  const tracks = phases.map((phase) => ({
+    asset: phase + '.wav', durationMs: 16000, alignment: words(narration).map((word, index) => ({...word, startMs: 200 + index * 240})),
+  }));
+  const timeline = buildTimeline(storyboard, tracks);
+  assert.deepEqual(timeline.scenes.map(scene => scene.brakingPhase), phases);
+  for (const scene of timeline.scenes) {
+    assert.equal(scene.cueFrame - scene.startFrame, Math.ceil((200 + 6 * 240) * 30 / 1000));
+    assert.ok(scene.captions.some(caption => caption.startFrame <= scene.cueFrame && scene.cueFrame < caption.endFrame));
+  }
+  storyboard.scenes[0].brakingPhase = 'unsupported';
+  assert.throws(() => buildTimeline(storyboard, tracks), /invalid visual or narration data/);
+});
+
+test('eclipse motion follows the cue and the shadow crosses only partway through alignment', () => {
+  const frame = (phase, elapsed) => eclipseFrame(phase, elapsed, 10);
+  assert.deepEqual(frame('alignment', -1), frame('alignment', 0));
+  assert.equal(frame('approach', 3).reachesEarth, false);
+  assert.equal(frame('alignment', 0).reachesEarth, false);
+  assert.equal(frame('alignment', 3).reachesEarth, true);
+  assert.equal(frame('footprint', -1).showFootprint, false);
+  assert.equal(frame('footprint', 0).showFootprint, true);
+  assert.equal(frame('footprint', 3).reachesEarth, true);
+  assert.equal(frame('departure', 0).reachesEarth, true);
+  assert.equal(frame('departure', 3).reachesEarth, false);
+  const phases = ['approach', 'alignment', 'footprint', 'departure'];
+  for (let i = 1; i < phases.length; i++) {
+    assert.deepEqual(frame(phases[i - 1], 3).moon, frame(phases[i], 0).moon);
+  }
+  assert.deepEqual(eclipseFrame('alignment', 1, 1), frame('alignment', 3));
+});
+
+test('the approved eclipse phases and spoken cue reach the export timeline', () => {
+  const narration = 'Look at the moving Moon as we follow the shadow across this diagram.';
+  const phases = ['approach', 'alignment', 'footprint', 'departure'];
+  const storyboard = {title: 'How a solar eclipse works', kind: 'custom', scenes: phases.map((eclipsePhase, index) => ({
+    id: 'scene_' + (index + 1), title: eclipsePhase, narration, visualType: 'solar-eclipse', eclipsePhase,
+    cue: 'moving Moon',
+  }))};
+  const timeline = buildTimeline(storyboard, sceneAudio(storyboard));
+  assert.deepEqual(timeline.scenes.map(scene => scene.eclipsePhase), phases);
+  for (const scene of timeline.scenes) {
+    assert.equal(scene.cueFrame - scene.startFrame, Math.ceil((12 + 3 * 173) * FPS / 1000));
+    assert.ok(scene.captions.some(caption => caption.startFrame <= scene.cueFrame && scene.cueFrame < caption.endFrame));
+  }
+  delete storyboard.scenes[0].eclipsePhase;
+  assert.throws(() => buildTimeline(storyboard, sceneAudio(storyboard)), /invalid visual or narration data/);
 });

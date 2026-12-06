@@ -98,11 +98,13 @@ export function PlanningComposer({ message, onChange, onTranscript, sending, can
     }
   }
 
-  return <div className="planning-composer">
+  return <div className="planning-composer" data-phase={phase}>
     <label className="idea-sr-only" htmlFor="idea-planning-message">Ask the planning assistant</label>
     <textarea ref={field} id="idea-planning-message" rows={2} maxLength={4000} value={message} disabled={sending}
-      placeholder="Ask about your explainer…" onChange={event => onChange(event.target.value)} />
+      placeholder="Ask for a hook, analogy, or pacing idea…" onChange={event => onChange(event.target.value)} />
     <div className="planning-composer-actions">
+      {busy && <span className="planning-listening" role="status">{phase === "listening" ? "Listening…"
+        : phase === "starting" ? "Starting microphone…" : "Transcribing…"}</span>}
       <div>
         {busy ? <>
           {phase === "listening" && <button type="button" className="button" onClick={stop}>Stop mic</button>}
@@ -121,8 +123,7 @@ export function PlanningComposer({ message, onChange, onTranscript, sending, can
       </button>
     </div>
     <p className="planning-mic-status" role="status">
-      {notice || (phase === "starting" ? "Starting microphone…" : phase === "listening" ? "Listening…"
-        : phase === "processing" ? "Transcribing…" : !Speech ? "Dictation is unavailable in this browser." : "")}
+      {notice || (!Speech ? "Dictation is unavailable in this browser." : "")}
     </p>
   </div>;
 }
