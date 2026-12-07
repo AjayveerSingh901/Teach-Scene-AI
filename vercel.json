@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "",
-  "buildCommand": "mkdir -p vercel-output",
+  "buildCommand": "mkdir -p vercel-output && printf \"TeachScene AI\\n\" > vercel-output/vercel-build.txt",
   "outputDirectory": "vercel-output",
   "rewrites": [
     {

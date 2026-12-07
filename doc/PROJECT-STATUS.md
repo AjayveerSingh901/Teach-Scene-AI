@@ -623,6 +623,8 @@ The approved account screens now support the local studio. Hosted authentication
 
 - Added a Linux container build for the web server and its existing workers. The image includes Chromium, FFmpeg, FFprobe and a rendering font, runs as a non-root user, and excludes local environment files from the build context. Cloud image build and the public URL remain to be verified.
 
+- Render deployed the Linux container in SQLite mode and returned HTTP 200 from its HTTPS health endpoint. The Vercel project routes to Render. Its first build rejected an empty output directory, so the build now writes a static marker. Public Vercel smoke checks remain pending.
+
 ## What we’ll build next
 1. **Production deployment.** Connect the GitHub repository to the production Vercel project. Configure the web runtime, a persistent render and publishing worker, the production Atlas database, and private media storage. Verify account creation, storyboard generation, rendering, playback, and download on the deployed URL.
 2. **Live Instagram verification.** Register the production HTTPS callback in Meta, connect the tester account, and publish one controlled Reel. Verify the exported version, caption, disclosure, and reconnect behavior.
