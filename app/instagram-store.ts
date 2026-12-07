@@ -44,18 +44,21 @@ export const instagramMigration = `
   PRAGMA user_version = 12;
 `;
 
-type Row = {
+export type InstagramPostRow = {
   id: string; owner_id: string; video_id: string; destination_id: string; username: string; caption: string;
   request_key: string; status: InstagramPost["status"]; container_id: string | null; permalink: string | null;
   message: string | null; created_at_ms: number; media_until_ms: number; status_checks: number;
   next_check_ms: number | null; last_check_ms: number | null; claim_token: string | null;
 };
-type Connection = { destination_id: string; username: string; token_cipher: string; expires_at_ms: number };
+type Row = InstagramPostRow;
+export type InstagramConnectionRecord = { destination_id: string; username: string; token_cipher: string; expires_at_ms: number };
+type Connection = InstagramConnectionRecord;
+export type InstagramTransition = { container?: string; url?: string | null; message?: string; checks?: number; next?: number; checkedAt?: number };
 type OAuthState = { owner_id: string; video_id: string; return_origin: string };
 export const instagramCheckInterval = 60_000;
-const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
+export const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
 
-function publicPost(row: Row): InstagramPost {
+export function publicPost(row: Row): InstagramPost {
   return { id: row.id, destinationId: row.destination_id, destination: row.username, caption: row.caption, status: row.status,
     permalink: row.permalink, message: row.message, createdAt: new Date(row.created_at_ms).toISOString() };
 }
@@ -130,9 +133,7 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
     });
   }
 
-  function transition(row: Row, status: Row["status"], opts: {
-    container?: string; url?: string | null; message?: string; checks?: number; next?: number; checkedAt?: number;
-  } = {}) {
+  function transition(row: Row, status: Row["status"], opts: InstagramTransition = {}) {
     update.run(status, opts.container ?? row.container_id, opts.url ?? row.permalink, opts.message ?? null,
       opts.checks ?? row.status_checks, opts.next ?? null, opts.checkedAt ?? row.last_check_ms, row.id, row.claim_token);
   }

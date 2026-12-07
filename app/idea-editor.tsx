@@ -408,11 +408,11 @@ export function IdeaEditor({ projectUrl, initialProject }: {
               </div>
             </div>
           </form>
-          <IdeaTools projectUrl={projectUrl} revision={saved.draftRevision} idea={{ title, explanation }} busy={saving || loadingDraft}
+          {saved.ideaToolsAvailable !== false && <IdeaTools projectUrl={projectUrl} revision={saved.draftRevision} idea={{ title, explanation }} busy={saving || loadingDraft}
             format={draft.format ?? null} onLoadDraft={loadLatestDraft} loadingDraft={loadingDraft}
             onChoose={format => setDraft(current => ({ ...current, format }))}
             onApply={text => setDraft(current => ({ ...current,
-              explanation: [explanationText(current), text].filter(Boolean).join("\n\n") }))} />
+              explanation: [explanationText(current), text].filter(Boolean).join("\n\n") }))} />}
         </div>
         {storyboard.currentId && <button type="button" className="button idea-saved-storyboard"
           onClick={() => storyboard.review(storyboard.currentId!)}>Review saved storyboard</button>}

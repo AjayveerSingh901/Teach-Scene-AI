@@ -1,7 +1,7 @@
 export const voiceLabels = { sarah: "Sarah", george: "George", windows: "Windows narrator" } as const;
 export type VoicePreset = keyof typeof voiceLabels;
 export type NarrationOptions = {
-  defaultVoice: VoicePreset;
+  defaultVoice: VoicePreset | null;
   voices: { id: VoicePreset; label: string; previewUrl: string | null }[];
 };
 

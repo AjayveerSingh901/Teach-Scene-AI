@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Project, ProjectDraft } from "./project-types.js";
 import { configuredGenerator, generateStoryboard, preflight, reviseStoryboard, StoryboardError } from "./storyboard-generator.js";
-import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
+import type { Storyboard, StoryboardGeneration, StoryboardJob, StoryboardRevision } from "./storyboard-types.js";
 
 export const storyboardMigration = `
   CREATE TABLE storyboard_versions (
@@ -50,9 +50,6 @@ export const storyboardRevisionMigration = `
   ALTER TABLE storyboard_jobs ADD COLUMN target_scene_id TEXT CHECK (target_scene_id IS NULL OR instruction IS NOT NULL);
   PRAGMA user_version = 3;
 `;
-
-type Generation = { baseDraftRevision: number; expectedStoryboardVersionId: string | null };
-type Revision = { baseStoryboardVersionId: string; expectedCurrentStoryboardVersionId?: string | null; instruction: string; targetSceneId: string | null };
 
 type Transaction = <T>(operation: () => T) => T;
 
@@ -110,7 +107,7 @@ export function storyboardStore(db: DatabaseSync, transaction: Transaction) {
     return head.get(projectId)?.storyboard_id as string | undefined ?? null;
   }
 
-  function enqueue(projectId: string, input: Generation | Revision,
+  function enqueue(projectId: string, input: StoryboardGeneration | StoryboardRevision,
       key: string, getProject: (id: string) => Project | undefined) {
     const operation = "instruction" in input ? "revise_storyboard" : "create_storyboard";
     const hash = createHash("sha256").update(JSON.stringify(input)).digest("hex");

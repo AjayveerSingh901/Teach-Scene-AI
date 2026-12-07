@@ -4,7 +4,7 @@ import type { NarrationOptions, VoicePreset } from "./render-types.js";
 import { readApi } from "./studio-api.js";
 
 export function NarrationPicker({ value, onChange, disabled }: {
-  value: VoicePreset | null; onChange: (voice: VoicePreset) => void; disabled: boolean;
+  value: VoicePreset | null; onChange: (voice: VoicePreset | null) => void; disabled: boolean;
 }) {
   const [options, setOptions] = useState<NarrationOptions>();
   const [catalogError, setCatalogError] = useState(false);
@@ -32,7 +32,8 @@ export function NarrationPicker({ value, onChange, disabled }: {
         setCatalogError(false);
         setRetry(attempt => attempt + 1);
       }}>Retry</button>
-    </div> : !options || !choice ? <span role="status">Loading voices…</span> : <div className="board-voice-picker-controls">
+    </div> : options && options.voices.length === 0 ? <span role="status">Configure ElevenLabs to enable narration.</span>
+      : !options || !choice ? <span role="status">Loading voices…</span> : <div className="board-voice-picker-controls">
       <select id="narration-voice" value={choice.id} disabled={disabled} onChange={event => {
         const next = options.voices.find(item => item.id === event.currentTarget.value);
         if (next) onChange(next.id);

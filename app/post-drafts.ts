@@ -8,9 +8,9 @@ import type { Storyboard } from "./storyboard-types.js";
 const emptyRequestHash = createHash("sha256").update("").digest("hex");
 
 // Gemini has a 60-second deadline. The extra time lets the worker commit the result.
-const suggestionLeaseMs = 90_000;
+export const suggestionLeaseMs = 90_000;
 
-type SuggestionClaim =
+export type SuggestionClaim =
   | { kind: "replay"; suggestion: PostCaptionSuggestion }
   | { kind: "busy" }
   | { kind: "claimed" | "waiting"; token: string };

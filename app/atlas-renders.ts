@@ -1,0 +1,315 @@
+import { fork } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
+import { atlasMedia } from "./atlas-media.js";
+import type { AtlasProjectHead } from "./atlas-workspace.js";
+import { narrationSettings, type NarrationSettings } from "./narration-voices.js";
+import { renderInput, type RenderWorkerReport } from "./render-store.js";
+import { voiceLabels, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
+import { StoryboardError } from "./storyboard-generator.js";
+import type { atlasStoryboards } from "./atlas-storyboards.js";
+
+type Job = { _id: string; job: RenderJob; sequence: number; approvedAtMs: number;
+  narration: NarrationSettings | null; claimToken?: string; leaseUntilMs?: number };
+type SavedVideo = { _id: string; video: VideoVersion; sequence: number; fileKey: string; sha256: string; storage: "disk" | "s3" };
+type Action = "approve" | "rerender" | "cancel" | "retry";
+type ActionRecord = { scope: string; action: Action; key: string; hash: string; jobId: string; json: string };
+type Progress = { stage: RenderStage; progressPercent: number | null };
+type Failure = NonNullable<RenderJob["failure"]>;
+const interrupted: Failure = { code: "RENDER_INTERRUPTED", message: "Rendering was interrupted. The approved storyboard is still available.", retryable: true };
+const cancelled: Failure = { code: "RENDER_CANCELLED", message: "Rendering was cancelled. Your storyboard is still saved.", retryable: true };
+const failed: Failure = { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available.", retryable: true };
+const leaseMs = 30_000;
+
+function runRenderer(input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
+    signal: AbortSignal, progress: (value: Progress) => void) {
+  signal.throwIfAborted();
+  return new Promise<RenderWorkerReport>((resolve, reject) => {
+    const child = fork(new URL("../prototype/render-worker.mjs", import.meta.url), [], {
+      execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+    });
+    let terminal: RenderWorkerReport | undefined;
+    let kill: NodeJS.Timeout | undefined;
+    function cancel() {
+      if (child.connected) child.send({ cancel: true }, () => {});
+      kill = setTimeout(() => child.kill(), 5000);
+    }
+    signal.addEventListener("abort", cancel, { once: true });
+    child.on("message", (message: RenderWorkerReport) => {
+      if (message.stage) progress({ stage: message.stage, progressPercent: message.progressPercent ?? null });
+      if (message.failed || message.ready) terminal = message;
+    });
+    child.on("error", () => { terminal = { failed: true }; });
+    child.once("close", () => {
+      signal.removeEventListener("abort", cancel);
+      clearTimeout(kill);
+      if (signal.aborted) reject(signal.reason);
+      else resolve(terminal ?? { failed: true });
+    });
+    child.send({ storyboard: input, narration, directory }, error => { if (error) child.kill(); });
+  });
+}
+
+export function atlasRenders(client: MongoClient, db: Db, projects: Collection<AtlasProjectHead>,
+    storyboards: ReturnType<typeof atlasStoryboards>) {
+  const jobs = db.collection<Job>("render_jobs");
+  const videos = db.collection<SavedVideo>("video_versions");
+  const requests = db.collection<ActionRecord>("render_requests");
+  const media = atlasMedia();
+
+  async function initialize() {
+    await Promise.all([
+      jobs.createIndexes([
+        { key: { "job.status": 1, approvedAtMs: 1, _id: 1 }, name: "render_queue" },
+        { key: { "job.projectId": 1, "job.input.storyboardVersionId": 1 }, name: "render_approvals" },
+        { key: { "job.status": 1, leaseUntilMs: 1 }, name: "render_expiry" },
+      ]),
+      videos.createIndexes([
+        { key: { "video.projectId": 1, sequence: -1 }, name: "video_history" },
+        { key: { "video.renderJobId": 1 }, name: "video_per_render", unique: true },
+      ]),
+      requests.createIndex({ scope: 1, action: 1, key: 1 }, { name: "render_request_replay", unique: true }),
+    ]);
+  }
+
+  async function get(id: string, session?: ClientSession) {
+    return (await jobs.findOne({ _id: id }, { session }))?.job;
+  }
+
+  async function getVideo(id: string, session?: ClientSession) {
+    return await videos.findOne({ _id: id }, { session }) ?? undefined;
+  }
+
+  async function listVideos(projectId: string, limit: number, cursor: string | null): Promise<VideoPage | undefined> {
+    const anchor = cursor ? await videos.findOne({ _id: cursor, "video.projectId": projectId }) : null;
+    if (cursor && !anchor) return;
+    const rows = await videos.find({ "video.projectId": projectId, ...(anchor ? { sequence: { $lt: anchor.sequence } } : {}) })
+      .sort({ sequence: -1 }).limit(limit + 1).toArray();
+    const items = rows.slice(0, limit).map(row => row.video);
+    return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };
+  }
+
+  function accepted(id: string, json: string) {
+    return { json, location: "/api/v1/jobs/" + id };
+  }
+
+  async function change(projectId: string, ownerId: string, action: Action, scope: string, key: string, input: object,
+      operation: (project: AtlasProjectHead, session: ClientSession) => Promise<RenderJob>) {
+    const hash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    return client.withSession(session => session.withTransaction(async () => {
+      const project = await projects.findOneAndUpdate({ _id: projectId, ownerId, deletedAtMs: null },
+        { $inc: { renderSequence: 1 } }, { returnDocument: "after", session });
+      if (!project) throw new StoryboardError("PROJECT_NOT_FOUND", "This project could not be found.");
+      const prior = await requests.findOne({ scope, action, key }, { session });
+      if (prior) {
+        if (prior.hash !== hash) throw new StoryboardError("IDEMPOTENCY_KEY_REUSED", "This key was used for a different render request.");
+        return accepted(prior.jobId, prior.json);
+      }
+      const job = await operation(project, session);
+      const json = JSON.stringify(job);
+      await requests.insertOne({ scope, action, key, hash, jobId: job.id, json }, { session });
+      return accepted(job.id, json);
+    }));
+  }
+
+  async function queue(project: AtlasProjectHead, storyboardId: string, voicePreset: VoicePreset,
+      narration: NarrationSettings | null, session: ClientSession, sourceVideoId?: string) {
+    if (project.activeRenderId) throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish.");
+    if (voicePreset === "windows" ? process.platform !== "win32" : !narration || !process.env.ELEVENLABS_API_KEY?.trim()) {
+      throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
+    }
+    const id = randomUUID();
+    const job: RenderJob = { id, projectId: project._id, type: "render", attempt: 1, status: "queued", stage: "queued",
+      progressPercent: null, input: { storyboardVersionId: storyboardId, voicePreset,
+        ...(sourceVideoId ? { sourceVideoVersionId: sourceVideoId } : {}) }, result: null, failure: null };
+    await jobs.insertOne({ _id: id, job, sequence: project.renderSequence!, approvedAtMs: Date.now(), narration }, { session });
+    await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, latestRenderId: id, displayStage: "queued" } }, { session });
+    return job;
+  }
+
+  function enqueue(projectId: string, ownerId: string, storyboardId: string, key: string, requestedVoice?: VoicePreset) {
+    return change(projectId, ownerId, "approve", projectId, key, { storyboardId, requestedVoice }, async (project, session) => {
+      const existing = await jobs.findOne({ "job.projectId": projectId, "job.input.storyboardVersionId": storyboardId,
+        "job.input.sourceVideoVersionId": { $exists: false } }, { session });
+      if (existing) {
+        if (requestedVoice && existing.job.input.voicePreset !== requestedVoice) {
+          throw new StoryboardError("RENDER_VOICE_CONFLICT", "This storyboard already has an approved voice. Create a revision to use another voice.");
+        }
+        return existing.job;
+      }
+      const board = await storyboards.getVersion(storyboardId, session);
+      if (!board || board.projectId !== projectId) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
+      if (project.storyboardId !== storyboardId || project.revision !== board.sourceDraftRevision) {
+        throw new StoryboardError("STORYBOARD_VERSION_CONFLICT", "Review the current storyboard before approving it.");
+      }
+      if (await storyboards.hasPendingRevision(projectId, storyboardId, project.revision, session)) {
+        throw new StoryboardError("STORYBOARD_REVISION_PENDING_CONFLICT", "Wait for the storyboard revision to finish before generating a video.");
+      }
+      renderInput(board);
+      const voice = requestedVoice ?? (narrationSettings("sarah") ? "sarah" : "windows");
+      return queue(project, storyboardId, voice, narrationSettings(voice), session);
+    });
+  }
+
+  function enqueueRerender(projectId: string, ownerId: string, sourceVideoId: string, key: string) {
+    return change(projectId, ownerId, "rerender", projectId, key, { sourceVideoId }, async (project, session) => {
+      const source = await getVideo(sourceVideoId, session);
+      if (!source || source.video.projectId !== projectId) throw new StoryboardError("VERSION_NOT_FOUND", "This video version could not be found.");
+      const original = await jobs.findOne({ _id: source.video.renderJobId }, { session });
+      if (!original) throw new Error("Missing approved narration settings.");
+      return queue(project, source.video.storyboardVersionId, source.video.voicePreset, original.narration, session, sourceVideoId);
+    });
+  }
+
+  async function updateAttempt(id: string, ownerId: string, key: string, attempt: number, action: "cancel" | "retry") {
+    const existing = await get(id);
+    if (!existing) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
+    return change(existing.projectId, ownerId, action, id, key, { attempt }, async (project, session) => {
+      const job = await get(id, session);
+      if (!job) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
+      if (action === "cancel") {
+        if (job.attempt !== attempt || (project.activeRenderId !== id && job.failure?.code !== cancelled.code)) {
+          throw new StoryboardError("RENDER_CANCEL_CONFLICT", "This attempt is no longer active. Check the latest render status.");
+        }
+        if (job.failure?.code === cancelled.code) return job;
+        const result: RenderJob = { ...job, status: "failed", progressPercent: null, failure: cancelled };
+        await jobs.updateOne({ _id: id }, { $set: { job: result }, $unset: { leaseUntilMs: "", claimToken: "" } }, { session });
+        await projects.updateOne({ _id: project._id }, project.latestVideoId
+          ? { $unset: { activeRenderId: "" }, $set: { displayStage: "ready" } }
+          : { $unset: { activeRenderId: "", displayStage: "" } }, { session });
+        return result;
+      }
+      if (job.attempt !== attempt || job.status !== "failed" || !job.failure?.retryable || project.activeRenderId || project.latestRenderId !== id) {
+        throw new StoryboardError("JOB_NOT_RETRYABLE", "This attempt can’t be retried. Open My Videos for the latest render.");
+      }
+      const result: RenderJob = { ...job, attempt: attempt + 1, status: "queued", stage: "queued", progressPercent: null, failure: null };
+      await jobs.updateOne({ _id: id }, { $set: { job: result } }, { session });
+      await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, displayStage: "queued" } }, { session });
+      return result;
+    });
+  }
+
+  async function finish(row: Job, token: string, outcome: { video: SavedVideo } | { failure: Failure }, expiredAt?: number) {
+    return client.withSession(session => session.withTransaction(async () => {
+      const update = "video" in outcome
+        ? { "job.status": "succeeded", "job.stage": "ready", "job.progressPercent": 100,
+          "job.result": { videoVersionId: outcome.video._id, becameLatestReady: true } }
+        : { "job.status": "failed", "job.progressPercent": null, "job.failure": outcome.failure };
+      const changed = await jobs.updateOne({ _id: row._id, "job.status": "running", claimToken: token,
+        ...(expiredAt === undefined ? {} : { leaseUntilMs: { $lte: expiredAt } }) },
+      { $set: update, $unset: { leaseUntilMs: "", claimToken: "" } }, { session });
+      if (!changed.modifiedCount) return false;
+      if ("video" in outcome) await videos.insertOne(outcome.video, { session });
+      const released = await projects.updateOne({ _id: row.job.projectId, activeRenderId: row._id }, {
+        $unset: { activeRenderId: "" }, $set: "video" in outcome
+          ? { displayStage: "ready", latestVideoId: outcome.video._id, latestVideoDurationMs: outcome.video.video.durationMs }
+          : { displayStage: "attention" },
+      }, { session });
+      if (!released.modifiedCount) throw new Error("Render claim lost its project.");
+      return true;
+    }));
+  }
+
+  function start() {
+    let stopped = false;
+    let poll: Promise<void> | undefined;
+    let current: { row: Job; token: string; controller: AbortController; progress: Progress; done: Promise<void> } | undefined;
+    const timer = setInterval(() => {
+      if (!poll) poll = tick().catch(() => console.error("Atlas render worker could not update its queue.")).finally(() => { poll = undefined; });
+    }, 750);
+
+    async function tick() {
+      const now = Date.now();
+      if (current) {
+        const { row, token, controller, progress } = current;
+        const claim = await jobs.updateOne({ _id: row._id, claimToken: token, "job.status": "running" }, {
+          $set: { "job.stage": progress.stage, "job.progressPercent": progress.progressPercent, leaseUntilMs: now + leaseMs },
+        });
+        if (!claim.matchedCount) controller.abort();
+        return;
+      }
+      const expired = await jobs.findOne({ "job.status": "running", leaseUntilMs: { $lte: now } });
+      if (expired?.claimToken) await finish(expired, expired.claimToken, { failure: interrupted }, now);
+      if (stopped) return;
+      const token = randomUUID();
+      const row = await client.withSession(session => session.withTransaction(async () => {
+        const next = await jobs.findOneAndUpdate({ "job.status": "queued" }, {
+          $set: { "job.status": "running", "job.stage": "narrating", claimToken: token, leaseUntilMs: Date.now() + leaseMs },
+        }, { sort: { approvedAtMs: 1, _id: 1 }, returnDocument: "after", session });
+        if (next) {
+          const started = await projects.updateOne({ _id: next.job.projectId, activeRenderId: next._id },
+            { $set: { displayStage: "rendering" } }, { session });
+          if (!started.modifiedCount) throw new Error("Queued render is missing its project claim.");
+        }
+        return next;
+      }));
+      if (!row) return;
+      const controller = new AbortController();
+      if (stopped) controller.abort();
+      const job = { row, token, controller, progress: { stage: row.job.stage, progressPercent: null } as Progress, done: Promise.resolve() };
+      current = job;
+      job.done = run(row, token, controller.signal, progress => { job.progress = progress; })
+        .catch(() => console.error("Atlas render worker could not finish a job."))
+        .finally(() => { current = undefined; });
+    }
+
+    async function run(row: Job, token: string, signal: AbortSignal, progress: (value: Progress) => void) {
+      let directory: string | undefined;
+      let uncommittedFile: string | undefined;
+      let versionId: string | undefined;
+      try {
+        const board = await storyboards.getVersion(row.job.input.storyboardVersionId);
+        if (!board || board.projectId !== row.job.projectId) throw new Error("Approved storyboard unavailable.");
+        directory = await mkdtemp(join(tmpdir(), "teachscene-atlas-render-"));
+        const report = await runRenderer(renderInput(board), row.narration, directory, signal, progress);
+        const info = report.ready;
+        if (!info) {
+          const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
+            message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again.", retryable: false }
+            : report.narrationFailed ? { code: "NARRATION_FAILED",
+              message: "Couldn’t generate narration with " + voiceLabels[row.job.input.voicePreset] + ". Check ElevenLabs access or quota and retry.", retryable: true } : failed;
+          await finish(row, token, { failure });
+          return;
+        }
+        const fileKey = row._id + "/" + token + "/video.mp4";
+        uncommittedFile = fileKey;
+        const saved = await media.save(join(directory, "video.mp4"), fileKey, info, signal);
+        versionId = saved.versionId;
+        signal.throwIfAborted();
+        const id = randomUUID();
+        const url = "/api/v1/videos/" + id;
+        const { sha256, ...specs } = info;
+        const video: VideoVersion = { ...specs, id, projectId: row.job.projectId, storyboardVersionId: board.id,
+          renderJobId: row._id, parentVideoVersionId: row.job.input.sourceVideoVersionId ?? null,
+          voicePreset: row.job.input.voicePreset, approvedAt: new Date(row.approvedAtMs).toISOString(),
+          mimeType: "video/mp4", streamUrl: url + "/stream", downloadUrl: url + "/download" };
+        // An unacknowledged transaction can still have committed. Delete only when the database confirms it did not publish.
+        uncommittedFile = undefined;
+        const published = await finish(row, token, { video: { _id: id, video, sequence: row.sequence, fileKey, sha256, storage: saved.storage } });
+        if (!published) uncommittedFile = fileKey;
+      } catch {
+        await finish(row, token, { failure: signal.aborted ? interrupted : failed });
+      } finally {
+        if (uncommittedFile) {
+          await media.remove(uncommittedFile, versionId).catch(() => console.error("Atlas render worker could not remove unpublished media."));
+        }
+        if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+      }
+    }
+
+    return async () => {
+      stopped = true;
+      clearInterval(timer);
+      current?.controller.abort();
+      await poll;
+      current?.controller.abort();
+      await current?.done;
+    };
+  }
+
+  return { initialize, start, get, getVideo, listVideos, enqueue, enqueueRerender, updateAttempt, media, mediaRoot: media.root,
+    listJobs: async (ids: string[]) => new Map((ids.length ? await jobs.find({ _id: { $in: ids } }).toArray() : []).map(row => [row._id, row.job])) };
+}

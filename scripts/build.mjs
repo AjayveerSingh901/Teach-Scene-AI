@@ -29,6 +29,7 @@ await Promise.all([
     outExtension: { ".js": ".mjs" },
     bundle: true,
     platform: "node",
+    external: ["mongodb", "@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner"],
     target: "node22",
     format: "esm",
   }),

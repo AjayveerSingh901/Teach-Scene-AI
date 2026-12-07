@@ -5,6 +5,8 @@ import { StoryboardError } from "./storyboard-generator.js";
 import { isVoicePreset } from "./render-types.js";
 import { narrationOptions, narrationPreview } from "./narration-voices.js";
 import type { LibraryOptions, openProjects } from "./projects.js";
+import type { openAtlasWorkspace } from "./atlas-workspace.js";
+import type { StoryboardGeneration, StoryboardRevision } from "./storyboard-types.js";
 
 const maxBodyBytes = 256 * 1024;
 
@@ -116,7 +118,15 @@ function parseCursor(value: string | null, sort: LibraryOptions["sort"] = "updat
   throw new RequestError(400, "INVALID_CURSOR", "Use the cursor provided by the project list.");
 }
 
-export function projectApi(store: ReturnType<typeof openProjects>) {
+export function projectApi(store: ReturnType<typeof openProjects> | Awaited<ReturnType<typeof openAtlasWorkspace>>) {
+  function localStore() {
+    if ("planning" in store) return store;
+    throw new RequestError(503, "STUDIO_FEATURE_UNAVAILABLE", "This feature is unavailable in the Atlas preview.");
+  }
+  function enqueueStoryboard(projectId: string, accountId: string, input: StoryboardGeneration | StoryboardRevision, key: string) {
+    return "planning" in store ? store.storyboards.enqueue(projectId, input, key, store.get)
+      : store.storyboards.enqueue(projectId, accountId, input, key);
+  }
   return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
@@ -138,7 +148,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
 
     try {
       if (url.pathname === "/api/v1/narration-voices" && read) {
-        return write(200, JSON.stringify(narrationOptions()));
+        return write(200, JSON.stringify(narrationOptions("planning" in store || process.platform === "win32")));
       }
       const voicePreview = /^\/api\/v1\/narration-voices\/([^/]+)\/preview$/.exec(url.pathname);
       if (voicePreview && request.method === "GET") {
@@ -155,7 +165,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         return response.end(audio);
       }
       if (templateSettings) {
-        if (read) return write(200, JSON.stringify(store.templateSettings(accountId)));
+        if (read) return write(200, JSON.stringify("planning" in store ? store.templateSettings(accountId) : { defaultFormat: null }));
         if (request.method !== "PUT") {
           response.setHeader("Allow", "GET, HEAD, PUT");
           request.resume();
@@ -171,13 +181,13 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
              (typeof input.sourceStoryboardVersionId !== "string" || !projectIdPattern.test(input.sourceStoryboardVersionId)))) {
           throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a saved template or blank format.");
         }
-        return write(200, JSON.stringify(store.saveTemplateSettings(accountId, input.sourceStoryboardVersionId)));
+        return write(200, JSON.stringify(localStore().saveTemplateSettings(accountId, input.sourceStoryboardVersionId)));
       }
       if (planning && read) {
-        if (!projectIdPattern.test(planning[1]) || !store.owns(planning[1], accountId)) {
+        if (!projectIdPattern.test(planning[1]) || !await store.owns(planning[1], accountId)) {
           throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
         }
-        return write(200, JSON.stringify(store.planning.thread(planning[1])));
+        return write(200, JSON.stringify(localStore().planning.thread(planning[1])));
       }
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
           ((storyboardPost || renderAction || planning) && request.method === "POST") || deleteRequest) {
@@ -188,7 +198,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         if (deleteRequest) {
           request.resume();
           const id = singleProject![1];
-          const result = projectIdPattern.test(id) ? store.deleteProject(id, accountId) : "not_found";
+          const result = projectIdPattern.test(id) ? await store.deleteProject(id, accountId) : "not_found";
           if (result === "not_found") throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           if (result === "busy") throw new RequestError(409, "PROJECT_BUSY", "Wait for the current storyboard or render job to finish before deleting.");
           response.writeHead(204);
@@ -196,12 +206,12 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         }
         if (draftMatch) {
           const id = draftMatch[1];
-          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
+          if (!projectIdPattern.test(id) || !await store.owns(id, accountId)) {
             request.resume();
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
           const { revision, edits } = normalizePatch(await readJson(request));
-          const result = store.saveDraft(id, accountId, revision, edits);
+          const result = await store.saveDraft(id, accountId, revision, edits);
           if (result.kind === "not_found") {
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
@@ -220,6 +230,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           throw new RequestError(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
         }
         if (planning) {
+          const store = localStore();
           const id = planning[1];
           if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
             request.resume();
@@ -252,8 +263,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         }
         if (renderAction) {
           const [, jobId, action] = renderAction;
-          const job = projectIdPattern.test(jobId) ? store.renders.get(jobId) : undefined;
-          if (!job || !store.owns(job.projectId, accountId)) {
+          const job = projectIdPattern.test(jobId) ? await store.renders.get(jobId) : undefined;
+          if (!job || !await store.owns(job.projectId, accountId)) {
             request.resume();
             throw new RequestError(404, "JOB_NOT_FOUND", "This render could not be found.");
           }
@@ -262,14 +273,15 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
               !Number.isSafeInteger(body.expectedAttempt) || body.expectedAttempt < 1) {
             throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the render attempt number.");
           }
-          const result = action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key)
-            : store.renders.retry(jobId, body.expectedAttempt, key);
+          const result = "planning" in store
+            ? action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key) : store.renders.retry(jobId, body.expectedAttempt, key)
+            : await store.renders.updateAttempt(jobId, accountId, key, body.expectedAttempt, action === "cancel" ? "cancel" : "retry");
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
         if (storyboardPost) {
           const id = storyboardPost[1];
-          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
+          if (!projectIdPattern.test(id) || !await store.owns(id, accountId)) {
             request.resume();
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
@@ -279,7 +291,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
                 typeof body.sourceVideoVersionId !== "string" || !projectIdPattern.test(body.sourceVideoVersionId)) {
               throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose a verified export to re-render.");
             }
-            const result = store.renders.enqueueRerender(id, body.sourceVideoVersionId, key);
+            const result = "planning" in store ? store.renders.enqueueRerender(id, body.sourceVideoVersionId, key)
+              : await store.renders.enqueueRerender(id, accountId, body.sourceVideoVersionId, key);
             response.setHeader("Location", result.location);
             return write(202, result.json);
           }
@@ -289,7 +302,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
                 (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset))) {
               throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose the storyboard version and a supported narration voice.");
             }
-            const result = store.renders.enqueue(id, body.storyboardVersionId, key, body.voicePreset);
+            const result = "planning" in store ? store.renders.enqueue(id, body.storyboardVersionId, key, body.voicePreset)
+              : await store.renders.enqueue(id, accountId, body.storyboardVersionId, key, body.voicePreset);
             response.setHeader("Location", result.location);
             return write(202, result.json);
           }
@@ -302,11 +316,11 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
                 (body.targetSceneId !== undefined && (typeof body.targetSceneId !== "string" || body.targetSceneId.length < 1 || body.targetSceneId.length > 120))) {
               throw new RequestError(422, "INVALID_STORYBOARD_INPUT", "Provide the storyboard version and an instruction of up to 4,000 characters.");
             }
-            const result = store.storyboards.enqueue(id, {
+            const result = await enqueueStoryboard(id, accountId, {
               baseStoryboardVersionId: body.baseStoryboardVersionId, instruction: body.instruction.trim(),
               ...(body.expectedCurrentStoryboardVersionId === undefined ? {} : { expectedCurrentStoryboardVersionId: body.expectedCurrentStoryboardVersionId }),
               targetSceneId: typeof body.targetSceneId === "string" ? body.targetSceneId : null,
-            }, key, store.get);
+            }, key);
             response.setHeader("Location", result.location);
             return write(202, result.json);
           }
@@ -316,9 +330,9 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
                 (typeof body.expectedStoryboardVersionId !== "string" || !projectIdPattern.test(body.expectedStoryboardVersionId)))) {
             throw new RequestError(422, "INVALID_STORYBOARD_INPUT", "Provide the saved revision and expected storyboard version.");
           }
-          const result = store.storyboards.enqueue(id, {
+          const result = await enqueueStoryboard(id, accountId, {
             baseDraftRevision: body.baseDraftRevision, expectedStoryboardVersionId: body.expectedStoryboardVersionId,
-          }, key, store.get);
+          }, key);
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
@@ -329,7 +343,7 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a template or use your default.");
         }
         const draft = normalizeDraft(fields);
-        const result = store.create(accountId, draft, key, useDefaultFormat === true);
+        const result = await store.create(accountId, draft, key, useDefaultFormat === true);
         if (!result) throw new RequestError(409, "IDEMPOTENCY_KEY_REUSED", "This key was used with different project input.");
         if (result.kind === "deleted") throw new RequestError(410, "PROJECT_DELETED", "That project was deleted. Start a new explainer to create another project.");
         response.setHeader("Location", result.location);
@@ -344,9 +358,9 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
       }
       if (storyboardResource) {
         const [, resource, id] = storyboardResource;
-        const result = projectIdPattern.test(id) &&
-          (resource === "jobs" ? (store.renders.get(id) ?? store.storyboards.getJob(id) ?? store.planning.get(id)) : store.storyboards.getVersion(id));
-        if (!result || !store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
+        const result = projectIdPattern.test(id) && (resource === "storyboards" ? await store.storyboards.getVersion(id)
+          : (await store.renders.get(id)) ?? (await store.storyboards.getJob(id)) ?? ("planning" in store ? store.planning.get(id) : undefined));
+        if (!result || !await store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
           "This storyboard resource could not be found.");
         return write(200, JSON.stringify(result));
       }
@@ -359,8 +373,8 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
         const rawCursor = url.searchParams.get("cursor");
         if (formatCollection) {
           const cursor = parseCursor(rawCursor);
-          return write(200, JSON.stringify(store.listFormats(accountId, limit,
-            cursor ? { updatedAtMs: Number(cursor.value), id: cursor.id } : undefined)));
+          return write(200, JSON.stringify("planning" in store ? store.listFormats(accountId, limit,
+            cursor ? { updatedAtMs: Number(cursor.value), id: cursor.id } : undefined) : { items: [], nextCursor: null }));
         }
         const search = url.searchParams.get("search")?.trim() ?? "";
         const rawStatus = url.searchParams.get("status") ?? "";
@@ -374,11 +388,11 @@ export function projectApi(store: ReturnType<typeof openProjects>) {
           const cursor = parseCursor(rawCursor, sort);
           if (cursor) options.cursor = { value: cursor.value, id: cursor.id };
         }
-        return write(200, JSON.stringify(store.list(accountId, limit, options)));
+        return write(200, JSON.stringify(await store.list(accountId, limit, options)));
       }
 
       const id = url.pathname.slice(root.length + 1);
-      const project = projectIdPattern.test(id) && store.owns(id, accountId) ? store.get(id) : undefined;
+      const project = projectIdPattern.test(id) && await store.owns(id, accountId) ? await store.get(id, accountId) : undefined;
       if (!project) throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
       write(200, JSON.stringify(project));
     } catch (error) {

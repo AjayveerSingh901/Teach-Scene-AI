@@ -24,6 +24,10 @@ export type Storyboard = StoryboardContent & {
   id: string; projectId: string; sourceDraftRevision: number; schemaVersion: 1;
   parentVersionId: string | null; changedSceneIds: string[];
 };
+
+export type StoryboardGeneration = { baseDraftRevision: number; expectedStoryboardVersionId: string | null };
+export type StoryboardRevision = { baseStoryboardVersionId: string; expectedCurrentStoryboardVersionId?: string | null;
+  instruction: string; targetSceneId: string | null };
 export type StoryboardJob = {
   id: string; projectId: string; type: "storyboard" | "storyboard_revision";
   status: "queued" | "running" | "succeeded" | "failed";

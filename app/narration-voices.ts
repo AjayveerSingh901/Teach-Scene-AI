@@ -15,10 +15,10 @@ export function narrationSettings(preset: VoicePreset): NarrationSettings | null
   return { voiceId: voiceIds[preset], voiceModel: process.env.ELEVENLABS_MODEL?.trim() || "eleven_multilingual_v2" };
 }
 
-export function narrationOptions() {
+export function narrationOptions(includeWindows = true) {
   const cloudVoices = (Object.keys(voiceIds) as Array<keyof typeof voiceIds>).filter(narrationSettings);
-  const presets: VoicePreset[] = [...cloudVoices, "windows"];
-  return { defaultVoice: presets[0], voices: presets.map(id => ({
+  const presets: VoicePreset[] = includeWindows ? [...cloudVoices, "windows"] : cloudVoices;
+  return { defaultVoice: presets[0] ?? null, voices: presets.map(id => ({
     id, label: voiceLabels[id], previewUrl: id === "windows" ? null : "/api/v1/narration-voices/" + id + "/preview",
   })) };
 }

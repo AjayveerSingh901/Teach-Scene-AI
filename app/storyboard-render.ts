@@ -1,4 +1,4 @@
-import { MODES, validateStoryboard } from "../prototype/timeline.mjs";
+import { isCustomVisualType, MODES, validateStoryboard } from "../prototype/timeline.mjs";
 import type { StoryboardContent } from "./storyboard-types.js";
 
 const circuitMotion: Record<string, string> = {
@@ -13,7 +13,11 @@ export function checkStoryboardRender(board: StoryboardContent) {
   if (board.scenes.some(scene => scene.reviewFlags.some(flag => flag.blocking))) {
     return { failure: { code: "UNRESOLVED_REVIEW_FLAGS", message: "Resolve the storyboard review flags before generating a video." } };
   }
-  if (board.scenes.every(scene => ["process", "diagram", "braking-distance", "solar-eclipse"].includes(scene.visual.type))) {
+  return checkStoryboardVisuals(board);
+}
+
+export function checkStoryboardVisuals(board: StoryboardContent) {
+  if (board.scenes.every(scene => isCustomVisualType(scene.visual.type))) {
     const input = {
       title: board.title,
       kind: "custom" as const,

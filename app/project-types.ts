@@ -34,6 +34,7 @@ export type Project = Omit<ProjectSummary, "recentJobStatus"> & ProjectDraft & {
   format: ExplainerFormat | null;
   currentStoryboardVersionId: string | null;
   storyboardMode: "live";
+  ideaToolsAvailable?: false;
   recentJobs: StoryboardJob[];
   earlierStoryboardVersionIds: string[];
   recentRenderJob: RenderJob | null;

@@ -9,7 +9,7 @@ const instagramStatusText: Record<InstagramPost["status"], string> = {
 const accountMessage: Record<string, string> = {
   connected: "Instagram connected. Review the Reel when you’re ready.",
   canceled: "The Instagram connection was canceled.",
-  failed: "Instagram did not finish connecting. Check the account and permissions, then retry.",
+  failed: "Instagram did not finish connecting. Select one professional Instagram account, approve the requested access, and try again.",
 };
 const postTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -99,12 +99,13 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
       <button type="button" className="button" onClick={() => setReload(value => value + 1)}>Reload sharing status</button>
     </>}
     {error && <p role="alert" className="notice">{error}</p>}
-    {sharing && !sharing.configured && <p className="description">Direct publishing is unavailable here. Download the MP4 and copy your caption to post on Instagram.</p>}
-    {sharing?.configured && (!connection || connection.reconnect) && <div className="share-destination">
-      <strong>{connection ? `Reconnect @${connection.username}` : "Connect a destination"}</strong>
-      <p className="description">Authorize an Instagram Creator or Business account for Reel publishing.</p>
-      <button type="button" className="button" disabled={busy || !ready} onClick={() => void connect()}>
-        {connection ? "Reconnect Instagram" : "Connect Instagram"}
+    {sharing && (!sharing.configured || !connection || connection.reconnect) && <div className="share-destination">
+      <p className="description" id="instagram-connect-description">{sharing.configured
+        ? "Authorize an Instagram Creator or Business account for Reel publishing."
+        : "Instagram connection setup is pending. You can download the MP4 and copy your caption to post manually."}</p>
+      <button type="button" className="button primary" aria-describedby="instagram-connect-description"
+        disabled={!sharing.configured || busy || !ready} onClick={() => void connect()}>
+        {sharing.configured && connection ? `Reconnect @${connection.username}` : "Connect Instagram"}
       </button>
     </div>}
     {sharing?.configured && connection && !connection.reconnect && <div className="share-destination">

@@ -13,6 +13,14 @@ const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
 const entryPoint = fileURLToPath(new URL('./video.jsx', import.meta.url));
 
+function mediaTool(name) {
+  const override = process.env[name === 'ffprobe' ? 'TEACHSCENE_FFPROBE_PATH' : 'TEACHSCENE_FFMPEG_PATH'];
+  if (override) return override;
+  return process.platform === 'win32' && process.arch === 'x64'
+    ? join(dirname(require.resolve('@remotion/compositor-win32-x64-msvc')), name + '.exe')
+    : name;
+}
+
 export function browserPath() {
   return [
     process.env.REMOTION_BROWSER_EXECUTABLE,
@@ -22,8 +30,7 @@ export function browserPath() {
 }
 
 export async function verifyVideo(file, timeline, output, signal) {
-  const ffmpegBin = dirname(require.resolve('@remotion/compositor-win32-x64-msvc'));
-  const {stdout} = await exec(join(ffmpegBin, 'ffprobe.exe'), [
+  const {stdout} = await exec(mediaTool('ffprobe'), [
     '-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file,
   ], {windowsHide: true, signal});
   const {streams, format} = JSON.parse(stdout);
@@ -43,7 +50,7 @@ export async function verifyVideo(file, timeline, output, signal) {
   }
 
   const close = timeline.scenes.find((scene) => scene.mode === 'close');
-  const ffmpeg = join(ffmpegBin, 'ffmpeg.exe');
+  const ffmpeg = mediaTool('ffmpeg');
   const cueSamples = [];
   for (const [label, frame] of [
     ['before-switch', close.cueFrame - 1], ['switch-cue', close.cueFrame], ['switch-closed', close.cueFrame + 12],
@@ -67,8 +74,7 @@ export async function verifyVideo(file, timeline, output, signal) {
 }
 
 export async function copyVideoAudio(silentVideo, baseVideo, output, signal) {
-  const ffmpegBin = dirname(require.resolve('@remotion/compositor-win32-x64-msvc'));
-  await exec(join(ffmpegBin, 'ffmpeg.exe'), [
+  await exec(mediaTool('ffmpeg'), [
     '-v', 'error', '-y', '-i', silentVideo, '-i', baseVideo,
     '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', output,
   ], {windowsHide: true, signal});

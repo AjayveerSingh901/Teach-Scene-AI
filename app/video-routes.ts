@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { pipeline } from "node:stream/promises";
 import type { openProjects } from "./projects.js";
+import type { openAtlasWorkspace } from "./atlas-workspace.js";
 import { videoVerifier } from "./verified-media.js";
 import { projectIdPattern } from "./project-types.js";
 import { isRecord, readJson, RequestError } from "./project-routes.js";
@@ -47,7 +48,7 @@ export function byteRange(header: string | undefined, size: number): ByteRange |
   return { start: Number(start), end: end >= length ? size - 1 : Number(end) };
 }
 
-export function videoApi(store: ReturnType<typeof openProjects>) {
+export function videoApi(store: ReturnType<typeof openProjects> | Awaited<ReturnType<typeof openAtlasWorkspace>>) {
   const renders = store.renders;
   const openVerifiedVideo = videoVerifier(renders.mediaRoot);
 
@@ -81,7 +82,7 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
     try {
       if (list) {
         const [, projectId] = list;
-        if (!projectIdPattern.test(projectId) || !store.owns(projectId, accountId)) {
+        if (!projectIdPattern.test(projectId) || !await store.owns(projectId, accountId)) {
           return reject(404, "PROJECT_NOT_FOUND", "This project could not be found.");
         }
         const rawLimit = url.searchParams.get("limit") ?? "20";
@@ -90,28 +91,28 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
         if (!/^\d{1,2}$/.test(rawLimit) || limit < 1 || limit > 50) {
           return reject(400, "INVALID_LIMIT", "Choose a video list limit from 1 to 50.");
         }
-        const page = renders.listVideos(projectId, limit, cursor);
+        const page = await renders.listVideos(projectId, limit, cursor);
         if (!page) return reject(400, "INVALID_CURSOR", "Use the cursor provided by the video list.");
         return send(200, page);
       }
 
       const [, id, action] = detail!;
-      const entry = projectIdPattern.test(id) ? renders.getVideo(id) : undefined;
-      if (!entry || !store.owns(entry.video.projectId, accountId)) {
+      const entry = projectIdPattern.test(id) ? await renders.getVideo(id) : undefined;
+      if (!entry || !await store.owns(entry.video.projectId, accountId)) {
         request.resume();
         return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       }
       if (!action) return send(200, entry.video);
       if (action === "post-draft") {
-        if (!writingDraft) return send(200, store.postDrafts.get(id));
+        if (!writingDraft) return send(200, await store.postDrafts.get(id));
         const data = await readJson(request);
         if (!isRecord(data) || Object.keys(data).length !== 2 || typeof data.baseRevision !== "number" ||
             !Number.isSafeInteger(data.baseRevision) || data.baseRevision < 0 || typeof data.caption !== "string" ||
             [...data.caption].length > POST_CAPTION_LIMIT || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(data.caption)) {
           return reject(422, "INVALID_POST_DRAFT", `Enter a post caption of up to ${POST_CAPTION_LIMIT} characters.`);
         }
-        if (!store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
-        const saved = store.postDrafts.save(id, data.baseRevision, data.caption);
+        if (!await store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+        const saved = await store.postDrafts.save(id, data.baseRevision, data.caption);
         return saved ? send(200, saved) : reject(409, "POST_DRAFT_CONFLICT", "This caption was saved in another tab.");
       }
       if (drafting) {
@@ -121,7 +122,7 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
           return reject(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
         }
         const drafts = store.postDrafts;
-        const claim = drafts.claimSuggestion(accountId, id, key);
+        const claim = await drafts.claimSuggestion(accountId, id, key);
         if (claim.kind === "replay") return send(200, claim.suggestion);
         if (claim.kind === "busy") {
           return reject(409, "POST_CAPTION_IN_PROGRESS", "Wait for the current caption suggestion to finish.");
@@ -130,20 +131,20 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
           let suggestion: PostCaptionSuggestion | undefined;
           if (claim.kind === "waiting") {
             const deadline = Date.now() + 62_000;
-            while (!response.destroyed && Date.now() < deadline && drafts.suggestionInProgress(accountId, claim.token)) {
+            while (!response.destroyed && Date.now() < deadline && await drafts.suggestionInProgress(accountId, claim.token)) {
               await wait(250);
             }
             if (response.destroyed) return;
-            suggestion = drafts.getSuggestion(id, key);
+            suggestion = await drafts.getSuggestion(id, key);
           } else {
-            const board = store.storyboards.getVersion(entry.video.storyboardVersionId);
+            const board = await store.storyboards.getVersion(entry.video.storyboardVersionId);
             if (!board) return reject(409, "POST_CAPTION_SOURCE_UNAVAILABLE", "The approved storyboard could not be found.");
             // Finish and record the result even if the connection that started it closes.
             const generated = await suggestPostCaption(id, board);
-            suggestion = drafts.saveSuggestion(accountId, claim.token, key, generated);
+            suggestion = await drafts.saveSuggestion(accountId, claim.token, key, generated);
           }
           if (response.destroyed) return;
-          if (!store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
+          if (!await store.owns(entry.video.projectId, accountId)) return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
           if (!suggestion) return reject(409, "POST_CAPTION_RETRY", "Try this caption suggestion again.");
           return send(200, suggestion);
         } catch (error) {
@@ -151,10 +152,12 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
           if (error instanceof StoryboardError) return reject(error.code === "POST_CAPTION_DRAFT_UNAVAILABLE" ? 503 : 502, error.code, error.message);
           throw error;
         } finally {
-          if (claim.kind === "claimed") drafts.releaseSuggestion(accountId, claim.token);
+          if (claim.kind === "claimed") await drafts.releaseSuggestion(accountId, claim.token);
         }
       }
       if (action === "captions" || revising) {
+        if (!("planning" in store)) { request.resume(); return reject(503, "STUDIO_FEATURE_UNAVAILABLE", "Caption editing is unavailable in Atlas mode."); }
+        const renders = store.renders;
         let edits: CaptionEdit[] | undefined;
         let key: string | undefined;
         if (revising) {
@@ -190,17 +193,30 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
         return response.end(result.json);
       }
 
-      try {
-        file = await openVerifiedVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
-      } catch {
-        return reject(409, "ARTIFACT_UNAVAILABLE", "The verified MP4 is missing or no longer matches the saved video.");
-      }
-      if (response.destroyed) return;
-
       const size = entry.video.bytes;
       const etag = `"${entry.sha256}"`;
       const range = !head && (!request.headers["if-range"] || request.headers["if-range"] === etag)
         ? byteRange(request.headers.range, size) : undefined;
+      const disposition = `${action === "download" ? "attachment" : "inline"}; filename="teachscene-${id}.mp4"`;
+      try {
+        if ("storage" in entry && entry.storage === "s3" && "media" in renders) {
+          const versionId = await renders.media.verifyRemote(entry.fileKey, size, entry.sha256, AbortSignal.timeout(8000));
+          if (!versionId || versionId === "null") {
+            return reject(409, "ARTIFACT_UNAVAILABLE", "This MP4 has no stable storage version. Enable bucket versioning and render it again.");
+          }
+          if (!head && range !== "unsatisfiable") {
+            const location = await renders.media.link(entry.fileKey, disposition, versionId);
+            if (response.destroyed) return;
+            response.writeHead(307, { Location: location, "Referrer-Policy": "no-referrer" });
+            return response.end();
+          }
+        } else {
+          file = await openVerifiedVideo(id, entry.fileKey, size, entry.sha256);
+        }
+      } catch {
+        return reject(409, "ARTIFACT_UNAVAILABLE", "The verified MP4 is missing or no longer matches the saved video.");
+      }
+      if (response.destroyed) return;
       response.setHeader("Accept-Ranges", "bytes");
       response.setHeader("ETag", etag);
       if (range === "unsatisfiable") {
@@ -210,14 +226,13 @@ export function videoApi(store: ReturnType<typeof openProjects>) {
       const start = range?.start ?? 0;
       const end = range?.end ?? size - 1;
       if (range) response.setHeader("Content-Range", `bytes ${start}-${end}/${size}`);
-      const disposition = action === "download" ? "attachment" : "inline";
       response.writeHead(range ? 206 : 200, {
         "Content-Type": "video/mp4",
         "Content-Length": end - start + 1,
-        "Content-Disposition": `${disposition}; filename="teachscene-${id}.mp4"`,
+        "Content-Disposition": disposition,
       });
       if (head) response.end();
-      else await pipeline(file.createReadStream({ start, end, autoClose: false }), response);
+      else await pipeline(file!.createReadStream({ start, end, autoClose: false }), response);
     } catch (error) {
       if (response.headersSent || response.destroyed) response.destroy();
       else if (error instanceof RequestError) reject(error.status, error.code, error.message);

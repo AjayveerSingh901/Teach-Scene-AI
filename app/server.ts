@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { accountApi, redirect } from "./account-routes.js";
 import { projectApi } from "./project-routes.js";
 import { byteRange, videoApi } from "./video-routes.js";
@@ -9,6 +9,7 @@ import { instagramConfig, instagramProvider } from "./instagram-provider.js";
 import { instagramApi, isInstagramRoute } from "./instagram-routes.js";
 import { startInstagramWorker } from "./instagram-worker.js";
 import { openProjects } from "./projects.js";
+import { openAtlasWorkspace } from "./atlas-workspace.js";
 
 const port = Number(process.env.TEACHSCENE_PORT ?? "3000");
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -16,6 +17,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+const storage = process.env.TEACHSCENE_STORAGE ?? "sqlite";
+if (storage !== "sqlite" && storage !== "atlas") throw new Error("TEACHSCENE_STORAGE must be sqlite or atlas.");
 const files = new Map([
   ["/assets/auth.css", ["assets/auth.css", "text/css; charset=utf-8"]],
   ["/assets/auth.js", ["assets/auth.js", "text/javascript; charset=utf-8"]],
@@ -66,12 +69,12 @@ const unavailableProject = {
   body: readFileSync(new URL("project-unavailable.html", import.meta.url)),
 };
 let handleAccounts: ReturnType<typeof accountApi> | undefined;
-let workspace: ReturnType<typeof openProjects> | undefined;
+let workspace: ReturnType<typeof openProjects> | Awaited<ReturnType<typeof openAtlasWorkspace>> | undefined;
 let handleProjects: ReturnType<typeof projectApi> | undefined;
 let handleVideos: ReturnType<typeof videoApi> | undefined;
 let handleInstagram: ReturnType<typeof instagramApi> | undefined;
 
-const server = createServer((request, response) => {
+async function handleRequest(request: IncomingMessage, response: ServerResponse) {
   const requestId = randomUUID();
   const head = request.method === "HEAD";
   response.setHeader("X-Request-Id", requestId);
@@ -98,7 +101,7 @@ const server = createServer((request, response) => {
   }
   if (path === "/sign-in" || path === "/sign-up" || path === "/sign-out") {
     if (!handleAccounts) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
-    void handleAccounts(request, response, url, host).catch(() => {
+    void handleAccounts(request, response, url).catch(() => {
       if (response.destroyed) return;
       if (response.headersSent) response.destroy();
       else reject(500, "ACCOUNT_REQUEST_FAILED", "The account request could not be completed.");
@@ -116,8 +119,8 @@ const server = createServer((request, response) => {
     path.startsWith("/api/v1/jobs/") || path.startsWith("/api/v1/storyboards/");
   let projectUnavailable = Boolean(projectPage && !validProjectId);
   if (validProjectId || studioPage || videoRequest || projectRequest) {
-    if (!workspace || !handleVideos || !handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
-    const accountId = workspace.accounts.userId(request.headers.cookie);
+    if (!workspace || !handleProjects) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
+    const accountId = await workspace.accounts.userId(request.headers.cookie);
     if (!accountId) {
       request.resume();
       if (videoRequest || projectRequest) return reject(401, "SIGN_IN_REQUIRED", "Sign in to access the studio.");
@@ -125,6 +128,7 @@ const server = createServer((request, response) => {
       return redirect(response, `/sign-in${returnTo}`);
     }
     if (videoRequest) {
+      if (!handleVideos) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
       void handleVideos(request, response, url, accountId);
       return;
     }
@@ -132,12 +136,12 @@ const server = createServer((request, response) => {
       void handleProjects(request, response, url, host, accountId);
       return;
     }
-    projectUnavailable = validProjectId && !workspace.owns(projectId, accountId);
+    projectUnavailable = validProjectId && !await workspace.owns(projectId, accountId);
   }
   let asset = projectUnavailable ? unavailableProject : files.get(projectPage || studioPage ? "/studio" : path);
   if (path === "/") {
     response.setHeader("Vary", "Cookie");
-    asset = workspace?.accounts.userId(request.headers.cookie) ? signedInHome : publicHome;
+    asset = await workspace?.accounts.userId(request.headers.cookie) ? signedInHome : publicHome;
   }
   const health = path === "/api/v1/health";
 
@@ -167,6 +171,15 @@ const server = createServer((request, response) => {
     response.writeHead(projectUnavailable ? 404 : 200, { "Content-Type": asset.type, "Content-Length": asset.body.length });
     response.end(head ? undefined : asset.body);
   }
+}
+
+const server = createServer((request, response) => {
+  void handleRequest(request, response).catch(() => {
+    if (response.destroyed) return;
+    if (response.headersSent) return response.destroy();
+    sendJson(response, 503, { error: { code: "STUDIO_UNAVAILABLE", message: "TeachScene AI is temporarily unavailable.",
+      retryable: true, requestId: response.getHeader("X-Request-Id") } }, request.method === "HEAD");
+  });
 });
 
 server.on("error", (error: NodeJS.ErrnoException) => {
@@ -181,8 +194,28 @@ server.on("error", (error: NodeJS.ErrnoException) => {
 process.once("SIGINT", () => server.close());
 process.once("SIGTERM", () => server.close());
 
-server.listen(port, "127.0.0.1", () => {
-  try {
+async function initialize() {
+  const settings = instagramConfig();
+  const instagram = settings && instagramProvider(settings);
+  if (storage === "atlas") {
+    const projects = await openAtlasWorkspace();
+    if (!server.listening) {
+      await projects.close();
+      return;
+    }
+    workspace = projects;
+    handleAccounts = accountApi(projects.accounts, signIn, signUp, projects.owns);
+    handleProjects = projectApi(projects);
+    handleVideos = videoApi(projects);
+    handleInstagram = instagramApi(projects, settings, instagram);
+    const stopStoryboardWorker = projects.storyboards.start();
+    const stopRenderWorker = projects.renders.start();
+    const stopInstagramWorker = settings && instagram ? startInstagramWorker(projects, settings, instagram) : undefined;
+    server.once("close", () => {
+      void Promise.allSettled([stopStoryboardWorker(), stopRenderWorker(), stopInstagramWorker?.()]).then(projects.close)
+        .catch(() => console.error("Could not close the Atlas workspace cleanly."));
+    });
+  } else {
     const projects = openProjects();
     const stopStoryboardWorker = projects.storyboards.start();
     const stopPlanningWorker = projects.planning.start();
@@ -191,8 +224,6 @@ server.listen(port, "127.0.0.1", () => {
     handleAccounts = accountApi(projects.accounts, signIn, signUp, projects.owns);
     handleProjects = projectApi(projects);
     handleVideos = videoApi(projects);
-    const settings = instagramConfig();
-    const instagram = settings && instagramProvider(settings);
     handleInstagram = instagramApi(projects, settings, instagram);
     const stopInstagramWorker = settings && instagram ? startInstagramWorker(projects, settings, instagram) : undefined;
     server.once("close", async () => {
@@ -202,10 +233,14 @@ server.listen(port, "127.0.0.1", () => {
       await stopInstagramWorker?.();
       projects.close();
     });
-    console.log(`TeachScene AI is running at http://127.0.0.1:${port}`);
-  } catch (error) {
-    console.error("TeachScene AI could not open the local workspace.", error instanceof Error ? error.message : "");
+  }
+  console.log(`TeachScene AI is running at http://127.0.0.1:${port} (${storage}).`);
+}
+
+server.listen(port, "127.0.0.1", () => {
+  void initialize().catch(() => {
+    console.error(`TeachScene AI could not open the ${storage} workspace.`);
     process.exitCode = 1;
     server.close();
-  }
+  });
 });

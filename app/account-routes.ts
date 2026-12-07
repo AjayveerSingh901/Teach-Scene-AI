@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { sessionCookie, type accountStore } from "./accounts.js";
+import { sessionCookie, type Accounts } from "./accounts.js";
 import { projectIdPattern } from "./project-types.js";
 
 const maxFormBytes = 8192;
@@ -39,16 +39,16 @@ async function formBody(request: IncomingMessage) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
-export function accountApi(accounts: ReturnType<typeof accountStore>, signIn: string, signUp: string,
-    owns: (projectId: string, accountId: string) => boolean) {
-  return async (request: IncomingMessage, response: ServerResponse, url: URL, host: string) => {
+export function accountApi(accounts: Accounts, signIn: string, signUp: string,
+    owns: (projectId: string, accountId: string) => boolean | Promise<boolean>) {
+  return async (request: IncomingMessage, response: ServerResponse, url: URL) => {
     const signingUp = url.pathname === "/sign-up";
     const signingOut = url.pathname === "/sign-out";
     let next = returnPath(url.searchParams.get("next"));
     let email = "";
 
-    function openWorkspace(accountId: string) {
-      const destination = next.startsWith(projectPrefix) && owns(next.slice(projectPrefix.length), accountId)
+    async function openWorkspace(accountId: string) {
+      const destination = next.startsWith(projectPrefix) && await owns(next.slice(projectPrefix.length), accountId)
         ? next : "/studio";
       return redirect(response, destination);
     }
@@ -66,7 +66,7 @@ export function accountApi(accounts: ReturnType<typeof accountStore>, signIn: st
     }
 
     if (!signingOut && (request.method === "GET" || request.method === "HEAD")) {
-      const accountId = accounts.userId(request.headers.cookie);
+      const accountId = await accounts.userId(request.headers.cookie);
       if (accountId) return openWorkspace(accountId);
       return page(200);
     }
@@ -75,15 +75,15 @@ export function accountApi(accounts: ReturnType<typeof accountStore>, signIn: st
       response.writeHead(405, { Allow: signingOut ? "POST" : "GET, HEAD, POST" });
       return response.end();
     }
-    if (request.headers.origin !== `http://${host}`) {
+    if (request.headers.origin !== url.origin) {
       request.resume();
       response.writeHead(403);
       return response.end();
     }
     if (signingOut) {
       request.resume();
-      accounts.revoke(request.headers.cookie);
-      response.setHeader("Set-Cookie", sessionCookie());
+      await accounts.revoke(request.headers.cookie);
+      response.setHeader("Set-Cookie", sessionCookie("", 0, url.protocol === "https:"));
       return redirect(response, url.searchParams.get("next") === "/" ? "/" : "/sign-in");
     }
 
@@ -110,7 +110,7 @@ export function accountApi(accounts: ReturnType<typeof accountStore>, signIn: st
     }
     if (login.kind === "duplicate") return page(409, "Couldn’t create that account. If you already registered, sign in.");
     if (login.kind === "invalid") return page(401, "Email or password is incorrect.");
-    response.setHeader("Set-Cookie", sessionCookie(login.token));
+    response.setHeader("Set-Cookie", sessionCookie(login.token, undefined, url.protocol === "https:"));
     return openWorkspace(login.accountId);
   };
 }

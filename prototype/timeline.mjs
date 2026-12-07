@@ -5,6 +5,12 @@ export const WIDTH = 1080;
 export const HEIGHT = 1920;
 export const CUE_TOLERANCE_MS = 150;
 export const MODES = ['open', 'close', 'battery', 'flow', 'recap'];
+export const customVisualTypes = /** @type {const} */ (['diagram', 'process', 'braking-distance', 'solar-eclipse']);
+
+/** @param {unknown} value @returns {value is typeof customVisualTypes[number]} */
+export function isCustomVisualType(value) {
+  return customVisualTypes.some(type => type === value);
+}
 const PAUSE_MS = 220;
 const MAX_CAPTION_CHARS = 46;
 
@@ -27,7 +33,7 @@ export function validateStoryboard(storyboard) {
       throw new Error('Provide a title and three to eight custom scenes.');
     }
     for (const [index, scene] of storyboard.scenes.entries()) {
-      if (scene.id !== 'scene_' + (index + 1) || !['diagram', 'process', 'braking-distance', 'solar-eclipse'].includes(scene.visualType) ||
+      if (scene.id !== 'scene_' + (index + 1) || !isCustomVisualType(scene.visualType) ||
           (scene.visualType === 'solar-eclipse' && !isEclipsePhase(scene.eclipsePhase)) ||
           (scene.visualType === 'braking-distance' && !isBrakingPhase(scene.brakingPhase)) ||
           typeof scene.title !== 'string' || !scene.title.trim() || typeof scene.narration !== 'string' || !words(scene.narration).length ||

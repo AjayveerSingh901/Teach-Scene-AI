@@ -42,21 +42,40 @@ New storyboards and revisions use Gemini. Set `GEMINI_API_KEY` in the ignored `.
 
 Previously verified MP4s are available in **Video & Share**. Export support for new Gemini-generated visuals is pending.
 
+### Run the Atlas Studio
+
+Keep `MONGODB_URI`, `MONGODB_DATABASE=teachscene_staging`, and your Gemini API key in the ignored `.env`. Use the dedicated Atlas database user with `readWrite` access to that database. The Studio creates its indexes on startup and runs the Atlas storyboard and rendering queues while the server is running.
+
+In PowerShell, run the Atlas preview on a separate port to leave the regular SQLite Studio available.
+
+```powershell
+$env:TEACHSCENE_STORAGE = 'atlas'
+$env:TEACHSCENE_PORT = '3001'
+npm run dev
+```
+
+Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg, FFprobe, and the ElevenLabs credentials used for narration. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
+
+Enable S3 Versioning before rendering for playback, downloads, and direct Instagram publishing. The web runtime and publishing worker sign the verified object version and need s3:GetObjectVersion. Unpublished render cleanup uses s3:DeleteObjectVersion for versioned objects. Render earlier unversioned S3 exports again after enabling versioning. [S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/versioning-workflows.html) [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) [DeleteObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
+
 ### Test Instagram Reels publishing
 
-Use an Instagram Creator or Business account added to your Meta app for testing. In Meta’s **API setup with Instagram login**, enable the basic and content publishing permissions and register the public callback URI below. The live path needs a configured account and HTTPS endpoint. [Meta login setup](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
+Use an Instagram Creator or Business account as an Instagram Tester on your app. In **API setup with Unified login**, create a compatible system-user configuration with the Instagram account asset and content publishing permission. Remove optional permissions that the app does not use. Register the public callback URI below. During authorization, select one Instagram account for the Studio connection. [Meta Unified Login setup](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started)
 
 Put these settings in the ignored `.env` and restart the studio.
 
 | Setting | Value |
 | --- | --- |
-| `INSTAGRAM_APP_ID` | Instagram App ID from the Meta dashboard. |
-| `INSTAGRAM_APP_SECRET` | Instagram App Secret from the Meta dashboard. |
+| `INSTAGRAM_APP_ID` | Meta App ID from App settings → Basic. |
+| `INSTAGRAM_APP_SECRET` | Meta App Secret from App settings → Basic. Keep it local. |
+| `INSTAGRAM_LOGIN_CONFIGURATION_ID` | Configuration ID from the compatible Unified Login configuration. |
 | `INSTAGRAM_GRAPH_VERSION` | Graph API version used by your Meta app, for example `v27.0`. |
 | `TEACHSCENE_INSTAGRAM_PUBLIC_ORIGIN` | Public HTTPS origin for the two paths below, for example `https://reels.example.com`. |
 | `TEACHSCENE_INSTAGRAM_TOKEN_KEY` | A stable random 64-character hex key for local token encryption and transfer links. |
 
 Generate the key locally with `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))"`. Keep it with the workspace configuration so existing connections remain readable.
+
+For existing apps that still use Meta’s earlier Instagram Login setup, omit `INSTAGRAM_LOGIN_CONFIGURATION_ID` and use the Instagram App ID and Instagram App Secret. Reconnect after changing the login configuration.
 
 Forward only `/integrations/instagram/callback` and `/integrations/instagram/media/*` from that HTTPS origin to the running loopback server. Preserve the path and query, set the upstream Host header to the local host and port such as `127.0.0.1:3000`, and preserve ranged media requests. Keep callback queries and signed media paths out of proxy access logs. In Meta, register the exact callback URI, for example `https://reels.example.com/integrations/instagram/callback`. Meta fetches the selected MP4 through the temporary signed URL. [Meta content publishing](https://developers.facebook.com/documentation/instagram-platform/content-publishing)
 

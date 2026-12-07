@@ -8,6 +8,7 @@ import { POST_CAPTION_LIMIT } from "./post-draft-types.js";
 import { isRecord, readJson, RequestError } from "./project-routes.js";
 import { projectIdPattern } from "./project-types.js";
 import type { openProjects } from "./projects.js";
+import type { openAtlasWorkspace } from "./atlas-workspace.js";
 import { byteRange } from "./video-routes.js";
 import { videoVerifier } from "./verified-media.js";
 
@@ -34,10 +35,11 @@ fetch("${instagramFinish}", {method:"POST", headers:{"Content-Type":"application
 }).catch(() => { document.getElementById("result").textContent = "Could not finish connecting. Return to your video and try again."; });
 </script></html>`;
 
-export function instagramApi(workspace: ReturnType<typeof openProjects>,
+export function instagramApi(workspace: ReturnType<typeof openProjects> | Awaited<ReturnType<typeof openAtlasWorkspace>>,
   config: ReturnType<typeof instagramConfig>, provider: ReturnType<typeof instagramProvider> | null) {
   const store = workspace.instagram;
-  const openVideo = videoVerifier(workspace.renders.mediaRoot);
+  const renders = workspace.renders;
+  const openVideo = videoVerifier(renders.mediaRoot);
 
   return async function handleInstagram(request: IncomingMessage, response: ServerResponse, url: URL) {
     const send = (status: number, body: object) => {
@@ -73,7 +75,7 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
       }
       if (path === instagramCallback) {
         const state = url.searchParams.get("state") ?? "";
-        const pending = config && statePattern.test(state) ? store.oauthReturn(state) : undefined;
+        const pending = config && statePattern.test(state) ? await store.oauthReturn(state) : undefined;
         if (!pending) return reject(400, "INSTAGRAM_STATE_INVALID", "This connection request expired. Start again from TeachScene AI.");
         const code = url.searchParams.get("code") ?? "";
         const fragment = new URLSearchParams({ state, code: code.length <= 2048 ? code : "" });
@@ -82,13 +84,15 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
 
       if (transfer) {
         const [id, signature, extra] = path.slice(instagramMedia.length).split("/");
-        const row = provider && !extra && projectIdPattern.test(id) && statePattern.test(signature ?? "") ? store.getPost(id) : undefined;
+        const row = provider && !extra && projectIdPattern.test(id) && statePattern.test(signature ?? "") ? await store.getPost(id) : undefined;
         if (!row || !provider || row.media_until_ms <= Date.now() || !["preparing", "processing"].includes(row.status) ||
             !timingSafeEqual(Buffer.from(signature), Buffer.from(provider.mediaSignature(id, row.media_until_ms)))) {
           return reject(404, "MEDIA_NOT_FOUND", "This transfer link is unavailable.");
         }
-        const entry = workspace.renders.getVideo(row.video_id);
-        if (!entry || !workspace.owns(entry.video.projectId, row.owner_id)) return reject(404, "MEDIA_NOT_FOUND", "This transfer link is unavailable.");
+        const entry = await renders.getVideo(row.video_id);
+        if (!entry || ("storage" in entry && entry.storage === "s3") || !await workspace.owns(entry.video.projectId, row.owner_id)) {
+          return reject(404, "MEDIA_NOT_FOUND", "This transfer link is unavailable.");
+        }
         const file = await openVideo(row.video_id, entry.fileKey, entry.video.bytes, entry.sha256);
         try {
           const size = entry.video.bytes;
@@ -106,7 +110,7 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
         } finally { await file.close(); }
       }
 
-      const owner = workspace.accounts.userId(request.headers.cookie);
+      const owner = await workspace.accounts.userId(request.headers.cookie);
       if (!owner) {
         request.resume();
         return reject(401, "SIGN_IN_REQUIRED", "Sign in to TeachScene AI in this browser, then try connecting again.");
@@ -119,26 +123,26 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
             typeof data.code !== "string" || data.code.length > 2048) {
           return reject(422, "INSTAGRAM_STATE_INVALID", "Open your video and start a new Instagram connection.");
         }
-        const pending = store.oauthReturn(data.state);
-        const entry = pending && workspace.renders.getVideo(pending.video_id);
-        if (!entry || pending.owner_id !== owner || pending.return_origin !== url.origin ||
-            !workspace.owns(entry.video.projectId, owner)) {
+        const pending = await store.oauthReturn(data.state);
+        const entry = pending && await renders.getVideo(pending.video_id);
+        if (!entry || !pending || pending.owner_id !== owner || pending.return_origin !== url.origin ||
+            !await workspace.owns(entry.video.projectId, owner)) {
           return reject(400, "INSTAGRAM_STATE_INVALID", "This connection request is unavailable. Open your video and try again.");
         }
         const returnTo = (status: string) => `/projects/${entry.video.projectId}?share=${entry.video.id}&instagram=${status}`;
         if (!data.code) {
-          store.consumeOAuth(data.state, owner, url.origin);
+          await store.consumeOAuth(data.state, owner, url.origin);
           return send(200, { returnTo: returnTo("canceled") });
         }
         let account;
         try {
           account = await provider.exchange(data.code);
         } catch {
-          store.consumeOAuth(data.state, owner, url.origin);
+          await store.consumeOAuth(data.state, owner, url.origin);
           return send(200, { returnTo: returnTo("failed") });
         }
-        if (!workspace.owns(entry.video.projectId, owner) || workspace.accounts.userId(request.headers.cookie) !== owner ||
-            !store.finishOAuth(data.state, owner, url.origin, { destination_id: account.id, username: account.username,
+        if (!await workspace.owns(entry.video.projectId, owner) || await workspace.accounts.userId(request.headers.cookie) !== owner ||
+            !await store.finishOAuth(data.state, owner, url.origin, { destination_id: account.id, username: account.username,
               token_cipher: provider.encrypt(account.token, owner, account.id), expires_at_ms: account.expiresAt })) {
           return reject(400, "INSTAGRAM_STATE_INVALID", "This connection request changed. Open your video and try again.");
         }
@@ -146,16 +150,17 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
       }
 
       const id = route?.[1] ?? "";
-      const entry = projectIdPattern.test(id) ? workspace.renders.getVideo(id) : undefined;
-      if (!entry || !workspace.owns(entry.video.projectId, owner)) {
+      const entry = projectIdPattern.test(id) ? await renders.getVideo(id) : undefined;
+      if (!entry || !await workspace.owns(entry.video.projectId, owner)) {
         request.resume();
         return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       }
       if (!action) {
-        const connection = store.getConnection(owner);
+        const connection = await store.getConnection(owner);
         const body: InstagramSharing = { configured: Boolean(provider), connection: connection ? {
-          id: connection.destination_id, username: connection.username, reconnect: connection.expires_at_ms <= Date.now(),
-        } : null, posts: store.posts(owner, id) };
+          id: connection.destination_id, username: connection.username,
+          reconnect: connection.expires_at_ms <= Date.now() || Boolean(provider && !provider.acceptsConnection(connection.token_cipher)),
+        } : null, posts: await store.posts(owner, id) };
         return send(200, body);
       }
       if (!provider) {
@@ -164,21 +169,21 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
       }
       if (action === "connect") {
         request.resume();
-        return send(200, { authorizationUrl: provider.authorizationUrl(store.beginOAuth(owner, id, url.origin)) });
+        return send(200, { authorizationUrl: provider.authorizationUrl(await store.beginOAuth(owner, id, url.origin)) });
       }
       if (action === "disconnect") {
         request.resume();
-        store.disconnect(owner);
+        await store.disconnect(owner);
         return send(200, {});
       }
       const data = await readJson(request);
-      if (!isRecord(data) || !workspace.owns(entry.video.projectId, owner)) {
+      if (!isRecord(data) || !await workspace.owns(entry.video.projectId, owner)) {
         return reject(422, "INVALID_INSTAGRAM_REQUEST", "Review the video and try again.");
       }
       if (action === "check") {
-        const post = typeof data.postId === "string" ? store.getPost(data.postId) : undefined;
+        const post = typeof data.postId === "string" ? await store.getPost(data.postId) : undefined;
         if (!post || post.owner_id !== owner || post.video_id !== id) return reject(404, "POST_NOT_FOUND", "This post could not be found.");
-        store.requestCheck(post.id, owner, id);
+        await store.requestCheck(post.id, owner, id);
         return send(200, {});
       }
       const key = request.headers["idempotency-key"];
@@ -189,19 +194,23 @@ export function instagramApi(workspace: ReturnType<typeof openProjects>,
         return reject(422, "INVALID_INSTAGRAM_REQUEST", "Review the destination and enter a caption of up to 2,200 characters.");
       }
 
-      const prior = store.replay(owner, id, data.destinationId, data.caption, key);
+      const prior = await store.replay(owner, id, data.destinationId, data.caption, key);
       if (prior?.kind === "key") return reject(409, "IDEMPOTENCY_KEY_REUSED", "Review the current post before confirming.");
       if (prior) return send(202, prior.post);
       try {
-        const file = await openVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
-        await file.close();
+        if ("storage" in entry && entry.storage === "s3" && "media" in renders) {
+          await renders.media.verifyRemote(entry.fileKey, entry.video.bytes, entry.sha256, AbortSignal.timeout(8000));
+        } else {
+          const file = await openVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
+          await file.close();
+        }
       } catch {
         return reject(409, "ARTIFACT_UNAVAILABLE", "The verified MP4 is missing or no longer matches the saved video.");
       }
-      if (workspace.accounts.userId(request.headers.cookie) !== owner || !workspace.owns(entry.video.projectId, owner)) {
+      if (await workspace.accounts.userId(request.headers.cookie) !== owner || !await workspace.owns(entry.video.projectId, owner)) {
         return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       }
-      const result = store.enqueue(owner, id, data.destinationId, data.caption, key);
+      const result = await store.enqueue(owner, id, data.destinationId, data.caption, key);
       if (result.kind === "key") return reject(409, "IDEMPOTENCY_KEY_REUSED", "Review the current post before confirming.");
       if (result.kind === "connection") return reject(409, "INSTAGRAM_CONNECTION_CHANGED", "Connect the Instagram account you want to publish to, then review the post again.");
       if (result.kind === "exists") return reject(409, "INSTAGRAM_POST_EXISTS", "This video version already has an Instagram post for this account. Check its status below.");

@@ -104,13 +104,13 @@ function renderFailure(failure: RenderJob["failure"]): RenderJob["failure"] {
   return failure;
 }
 
-function renderInput(board: Storyboard) {
+export function renderInput(board: Storyboard) {
   const result = checkStoryboardRender(board);
   if (result.failure) throw new StoryboardError(result.failure.code, result.failure.message);
   return result.input;
 }
 
-type Report = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; narrationFailed?: boolean; durationOutsideRange?: boolean; ready?: {
+export type RenderWorkerReport = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; narrationFailed?: boolean; durationOutsideRange?: boolean; ready?: {
   durationMs: number; width: number; height: number; fps: number; bytes: number; sha256: string;
 }};
 
@@ -424,7 +424,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
           fail();
           if (current?.token === token) current = undefined;
         });
-        child.on("message", (message: Report) => {
+        child.on("message", (message: RenderWorkerReport) => {
           if (stopped) return;
           try {
             if (message.failed) { fail(message.durationOutsideRange, message.narrationFailed); return; }

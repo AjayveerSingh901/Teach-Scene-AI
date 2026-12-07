@@ -1,6 +1,6 @@
 # TeachScene AI Project Status
 
-Updated 6 December 2026.
+Updated 7 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
@@ -35,6 +35,7 @@ The approved account screens now support the local studio. Hosted authentication
 
 - The local studio includes the homepage, accounts, My Videos, and the first verified captioned MP4. SQLite is the local workspace database.
 - Use MongoDB Atlas for the hosted product database. Media storage and its migration will be discussed separately.
+- Verified the staging Atlas connection from the local workstation. The application database user authenticated with `readWrite` on `teachscene_staging` and passed a read-only connectivity and collection-list check. SQLite remains the default. The opt-in Atlas preview runs accounts, drafts, and storyboard generation and revision against staging.
 
 ## Evidence
 
@@ -556,8 +557,66 @@ The approved account screens now support the local studio. Hosted authentication
 - The project owner confirmed that code review and QA passed for the current Studio changes, including the Idea and Video updates, topic-specific motion graphics, narration selection, and render cancellation and recovery. The checks and fixture limitations are recorded above.
 - Live Gemini selection for the braking and eclipse visuals and live Instagram publishing remain pending.
 
-## What we’ll build next
-1. **Live Instagram verification.** Confirm a Reel, its disclosure, and reconnect behavior on a controlled account.
-2. **Publishing schedules.** Add scheduling, rescheduling, and cancellation after the live check.
+### Instagram connection setup
 
-Hosted authentication, MongoDB Atlas, media storage, and deployment are future milestones.
+- Share shows a disabled Connect Instagram button and setup guidance when the Studio has no Meta configuration. With configuration in place, the button starts the existing Instagram authorization flow and returns to the selected export. Download MP4 and Copy caption remain available for manual posting.
+- The Meta app draft uses the Instagram content-management use case. Meta requires the owner to accept its terms to create the app. The app credentials, tester setup, and public HTTPS callback are pending live verification.
+- The production build, TypeScript check, and all 13 existing tests passed.
+
+### Instagram Unified Login
+
+- Meta linked the TeachScene AI development app to its Business Portfolio and requires Unified Login for this app. Share uses the configured Meta login dialog, exchanges the authorization code on the server, and looks up the single Instagram account the user shared. Existing Instagram Login configurations remain supported. Changing login configuration requires reconnecting.
+- TypeScript, the production build, and all 13 existing tests passed. Focused checks with mocked Graph responses verified the OAuth parameters, account lookup, ambiguity handling, token expiration and encryption, and the Reel container request. Live publishing remains unverified. [Meta setup guide](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started)
+- Created and verified the selected Instagram Login Compatible configuration for Reel publishing in Meta. It requests an Instagram account, `instagram_basic`, and `instagram_content_publish`, with a 60-day system-user token. The app ID, configuration ID, Graph API version, and encryption key are set in the local environment file. The Meta App Secret, HTTPS callback, tester invitation, and live authorization remain pending.
+
+### Atlas accounts and drafts preview
+
+- Set `TEACHSCENE_STORAGE=atlas` to run sign-up, sign-in, sessions, My Videos, and draft creation, edits, and deletion against MongoDB Atlas. The Idea screen offers Save draft in this mode. The local SQLite Studio keeps its existing Create storyboard flow.
+- Atlas uses a unique normalized email, expiring sessions, owner-scoped project reads and writes, transactional draft revisions, and durable replay of project creation requests. The preview does not start the SQLite workers or open the local workspace. Existing SQLite projects were not imported.
+- Live Atlas staging and isolated SQLite HTTP checks passed for sign-up, duplicate email, invalid password, session revocation, two-account isolation, concurrent create replay, concurrent draft conflicts, library search, restart persistence, direct sign-in return, and deleted-create replay. Disposable Atlas records were removed. The production build, TypeScript check, and all 13 existing tests passed. Browser verification, hosted rollout, storyboards, media storage, renders, and publishing in Atlas remain pending.
+
+### Atlas storyboard generation and revision
+
+- Atlas mode now uses the same **Create storyboard** and **Request a revision** actions as SQLite. It saves the source draft revision, current storyboard pointer, scene revisions, and original versions. The Atlas review screen shows storyboard actions and leaves video generation for the next milestone.
+- The Atlas worker claims jobs with a lease and only commits while its claim is current. Requests with the same key replay the recorded job. Equivalent work shares an active job. A finished job for an older draft remains accessible in Earlier results. A saved newer draft or storyboard takes precedence.
+- Verified live Gemini generation and a scene-only revision against Atlas staging. Both versions stayed accessible to the owner after restarting, with access denied to a second account. Simulated Gemini checks verified expired-lease recovery, one saved result, replay, and retention when the draft changes. An isolated Chrome run with simulated Gemini verified one-click generation, scene revision, reload, and **Review previous version**. Disposable staging records were cleaned up. TypeScript, the production build, and all 13 existing tests passed.
+
+### Atlas rendering and MP4 delivery
+
+- Atlas Studio stores render jobs and verified export metadata in MongoDB. The render worker runs Remotion outside the HTTP request. Video serves local Atlas exports from disk or redirects authorized requests to private S3 exports when a bucket is configured.
+- The project owner confirmed the render and playback flow manually. FFmpeg and FFprobe can now run from PATH on Linux or be set explicitly with TEACHSCENE_FFMPEG_PATH and TEACHSCENE_FFPROBE_PATH. Hosted S3 delivery and the Linux worker still need deployment verification.
+
+- The narration picker guards the unloaded voice catalog. An Atlas worker that loses its render claim removes its unpublished MP4 from disk or S3. The worker retains the object when it cannot confirm the database commit outcome, so a committed export stays playable.
+- TypeScript, the production build, and all 13 tests passed. Focused worker checks used disposable disk files and simulated MongoDB and S3 responses to verify cleanup after a lost claim and retention after a successful commit. Hosted S3 cleanup requires the worker role to have DeleteObject permission and remains unverified.
+
+- Atlas playback and download redirects now sign the specific S3 version whose size and checksum matched the export. An unversioned S3 export returns an artifact error and can be rendered again after enabling bucket versioning. A loopback HTTP check with mocked S3 covered replacement after verification, full and ranged redirects, HEAD, unsatisfiable ranges, checksum failure, and ownership. TypeScript, the production build, and all 13 tests passed. Live S3 delivery remains unverified.
+
+### Atlas Share and Instagram publishing
+
+- Share opens the selected export and stores its post caption and sharing history independently of other versions. Atlas uses revision checks for caption saves and coordinates AI caption requests across server instances.
+- The Instagram worker uses Atlas for authorization state, encrypted connections, publish attempts, and status. It dispatches each confirmed Reel once across workers and uses a temporary URL for Meta to fetch the export. S3 exports use a signed S3 URL.
+- Two server instances against Atlas verified conflicting caption saves, export isolation, Gemini request deduplication, one-time OAuth state, and deduplicated publication with simulated providers. The build, TypeScript check, and all 13 tests passed. Live Meta authorization, publishing, and production media delivery remain pending.
+
+- The Instagram worker rechecks the confirmed export size and SHA-256 before creating a Reel container, then signs the specific S3 version returned by that check. Exports without a stable S3 version cannot be handed off. Atlas also deletes the specific uploaded S3 version when a render loses its claim.
+- Mocked worker checks covered replacement before and after verification, unversioned objects, and disk transfer. The AWS SDK presigner included the verified version ID, and a mocked upload and delete check confirmed version-specific cleanup. TypeScript, the build, and all 13 tests passed. Live S3 and Instagram verification remain pending.
+
+### Vercel project setup
+
+- Created [teachscene-ai-staging](https://vercel.com/dark-specter-knight/teachscene-ai-staging) in the personal Vercel workspace. The project is empty. The GitHub link, hosted application configuration, and first deployment are pending. The signed-in Vercel workspace is on Hobby.
+
+### 7 December manual QA regression
+
+- Chromium used a disposable local MongoDB replica set running the Atlas code path. Verified sign-up, sign-in, rejection of the wrong password, and that a second account could not open the owner’s project. Verified that storyboard generation and a scene-only revision could be reopened, including the previous storyboard version. The SQLite smoke check also passed for sign-up, storyboard creation, and reopening from My Videos. Gemini responses were simulated.
+- The Atlas worker encoded a fresh 74.24-second, 1080 × 1920 eclipse MP4 with Windows narration. It played in Chromium, and the browser download matched the stored video’s SHA-256. Edit video opened the source storyboard. Cancelling a first render returned to the saved storyboard, and cancelling an active re-render kept the prior export available through refresh. A subsequent full re-render selected a new export and kept the prior version available with its own caption and sharing history.
+- Share applied an AI caption suggestion, saved a caption, and detected a competing save in a second tab. Simulated Meta Unified Login returned to the same export and kept its draft after cancellation and successful connection. A simulated Reel reached Published and received the verified MP4 bytes and AI disclosure. The unconfigured Share screen displayed setup guidance and kept manual sharing available.
+- The S3 simulator served the verified object version through signed playback and download redirects and delivered it to the Meta simulator. A ranged request returned 206, a checksum mismatch returned 409 without a redirect, and a signed-out media request returned 401. An OAuth replay was rejected, and publishing with the same request key returned the same job. Video and Share fit at 390 pixels without horizontal overflow.
+- The production build, TypeScript check, and all 13 tests passed. No new defects reproduced in the checked flows. The run used local MongoDB and simulated Gemini, S3, and Meta. Live Atlas and AWS infrastructure, real Instagram publishing, and hosted deployment were outside this run.
+
+### Atlas Studio release sign-off
+
+- On 7 December 2026, the project owner confirmed that QA and code review passed for the Atlas Studio changes, including rendering, S3 playback and download, Share, and the Instagram handoff. The live S3 and Instagram checks remain part of production verification.
+
+## What we’ll build next
+1. **Production deployment.** Connect the GitHub repository to the production Vercel project. Configure the web runtime, a persistent render and publishing worker, the production Atlas database, and private media storage. Verify account creation, storyboard generation, rendering, playback, and download on the deployed URL.
+2. **Live Instagram verification.** Register the production HTTPS callback in Meta, connect the tester account, and publish one controlled Reel. Verify the exported version, caption, disclosure, and reconnect behavior.
+3. **Publishing schedules.** Add scheduling, rescheduling, and cancellation after the live check.
