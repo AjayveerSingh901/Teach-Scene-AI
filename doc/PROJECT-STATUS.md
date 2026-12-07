@@ -616,6 +616,13 @@ The approved account screens now support the local studio. Hosted authentication
 
 - On 7 December 2026, the project owner confirmed that QA and code review passed for the Atlas Studio changes, including rendering, S3 playback and download, Share, and the Instagram handoff. The live S3 and Instagram checks remain part of production verification.
 
+### Production hosting preparation
+
+- The Node server supports the hosting provider's port and a configured public HTTPS origin. It validates the proxy Host header against an allowlist and uses the public origin for session cookies and write requests. The default local startup stays on loopback.
+- TypeScript, the production build, and all 13 tests passed. HTTP checks with disposable SQLite databases verified local and simulated hosted sign-up, sign-in, sign-out, session cookies, project creation, and rejection of foreign origins and hosts. Live proxy behavior and the Vercel rewrite are pending until the backend has a public URL.
+
+- Added a Linux container build for the web server and its existing workers. The image includes Chromium, FFmpeg, FFprobe and a rendering font, runs as a non-root user, and excludes local environment files from the build context. Cloud image build and the public URL remain to be verified.
+
 ## What we’ll build next
 1. **Production deployment.** Connect the GitHub repository to the production Vercel project. Configure the web runtime, a persistent render and publishing worker, the production Atlas database, and private media storage. Verify account creation, storyboard generation, rendering, playback, and download on the deployed URL.
 2. **Live Instagram verification.** Register the production HTTPS callback in Meta, connect the tester account, and publish one controlled Reel. Verify the exported version, caption, disclosure, and reconnect behavior.

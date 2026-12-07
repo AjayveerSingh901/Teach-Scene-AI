@@ -1,0 +1,21 @@
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends chromium ffmpeg fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /srv/teachscene
+RUN chown node:node .
+USER node
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci
+
+COPY --chown=node:node app ./app
+COPY --chown=node:node prototype ./prototype
+COPY --chown=node:node scripts ./scripts
+RUN npm run build
+
+ENV NODE_ENV=production \
+    REMOTION_BROWSER_EXECUTABLE=/usr/bin/chromium
+CMD ["npm", "start"]

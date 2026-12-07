@@ -11,12 +11,25 @@ import { startInstagramWorker } from "./instagram-worker.js";
 import { openProjects } from "./projects.js";
 import { openAtlasWorkspace } from "./atlas-workspace.js";
 
-const port = Number(process.env.TEACHSCENE_PORT ?? "3000");
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error("TEACHSCENE_PORT must be an integer from 1 to 65535.");
+const configuredOrigin = process.env.TEACHSCENE_PUBLIC_ORIGIN?.trim();
+const publicUrl = configuredOrigin ? URL.parse(configuredOrigin) : null;
+if (configuredOrigin && (!publicUrl || publicUrl.protocol !== "https:" || publicUrl.href !== publicUrl.origin + "/")) {
+  throw new Error("TEACHSCENE_PUBLIC_ORIGIN must be an HTTPS origin.");
+}
+const upstreamHost = publicUrl ? process.env.TEACHSCENE_UPSTREAM_HOST?.trim().toLowerCase() : undefined;
+if (upstreamHost && (!/^[a-z0-9.-]+(?::[0-9]+)?$/.test(upstreamHost) || !URL.canParse("https://" + upstreamHost))) {
+  throw new Error("TEACHSCENE_UPSTREAM_HOST must be a hostname with an optional port.");
 }
 
+const port = Number((publicUrl ? process.env.PORT : undefined) ?? process.env.TEACHSCENE_PORT ?? "3000");
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("The server port must be an integer from 1 to 65535.");
+}
+
+const bindAddress = publicUrl ? "0.0.0.0" : "127.0.0.1";
 const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+if (publicUrl) hosts.add(publicUrl.host);
+if (upstreamHost) hosts.add(upstreamHost);
 const storage = process.env.TEACHSCENE_STORAGE ?? "sqlite";
 if (storage !== "sqlite" && storage !== "atlas") throw new Error("TEACHSCENE_STORAGE must be sqlite or atlas.");
 const files = new Map([
@@ -85,14 +98,15 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     sendJson(response, status, { error: { code, message, retryable: false, requestId } }, head);
   }
 
-  const host = request.headers.host ?? "";
+  const host = request.headers.host?.toLowerCase() ?? "";
   if (!hosts.has(host)) {
-    return reject(403, "LOCAL_ORIGIN_REQUIRED", "Open TeachScene AI at its local address.");
+    return reject(403, "LOCAL_ORIGIN_REQUIRED", "Open TeachScene AI at its configured address.");
   }
 
   const target = request.url ?? "";
-  if (!target.startsWith("/")) return reject(400, "INVALID_PATH", "Use a local route.");
-  const url = new URL(`http://${host}${target}`);
+  const origin = publicUrl?.origin ?? "http://" + host;
+  const url = target.startsWith("/") && !target.startsWith("//") ? URL.parse(target, origin) : null;
+  if (!url || url.origin !== origin) return reject(400, "INVALID_PATH", "Use a path on this site.");
   const path = url.pathname;
   if (isInstagramRoute(path)) {
     if (!handleInstagram) return reject(503, "STUDIO_STARTING", "TeachScene AI is starting.");
@@ -133,7 +147,7 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
       return;
     }
     if (projectRequest) {
-      void handleProjects(request, response, url, host, accountId);
+      void handleProjects(request, response, url, accountId);
       return;
     }
     projectUnavailable = validProjectId && !await workspace.owns(projectId, accountId);
@@ -234,10 +248,10 @@ async function initialize() {
       projects.close();
     });
   }
-  console.log(`TeachScene AI is running at http://127.0.0.1:${port} (${storage}).`);
+  console.log(`TeachScene AI is running at ${publicUrl?.origin ?? "http://127.0.0.1:" + port} (${storage}).`);
 }
 
-server.listen(port, "127.0.0.1", () => {
+server.listen(port, bindAddress, () => {
   void initialize().catch(() => {
     console.error(`TeachScene AI could not open the ${storage} workspace.`);
     process.exitCode = 1;

@@ -22,6 +22,10 @@ npm.cmd run dev
 
 Open the URL printed by the server. Use `npm.cmd` if PowerShell blocks the `npm.ps1` launcher.
 
+### Configure the Node server behind an HTTPS proxy
+
+Set TEACHSCENE_PUBLIC_ORIGIN on the Node host to the public HTTPS origin, such as https://teachscene-ai.vercel.app. Hosted mode listens on 0.0.0.0 and uses the hosting provider's PORT when set. If the proxy sends the backend's hostname as the Host header, set TEACHSCENE_UPSTREAM_HOST to that hostname, with the port if the proxy includes it. The app compares writes against the configured public origin and issues Secure session cookies. Leave TEACHSCENE_PUBLIC_ORIGIN unset to use the local loopback server.
+
 ### Recover projects created before accounts
 
 Start the updated app with the SQLite workspace that contains your old projects and create or sign in to the local account you want to own them. From the repository, run the command below with that account’s email.

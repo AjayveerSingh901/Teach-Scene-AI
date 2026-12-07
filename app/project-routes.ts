@@ -127,7 +127,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
     return "planning" in store ? store.storyboards.enqueue(projectId, input, key, store.get)
       : store.storyboards.enqueue(projectId, accountId, input, key);
   }
-  return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, host: string, accountId: string) {
+  return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, accountId: string) {
     const root = "/api/v1/projects";
     const collection = url.pathname === root;
     const templateSettings = url.pathname === "/api/v1/template-settings";
@@ -171,9 +171,9 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           request.resume();
           throw new RequestError(405, "METHOD_NOT_ALLOWED", "Use GET or PUT for template settings.");
         }
-        if (request.headers.origin !== `http://${host}`) {
+        if (request.headers.origin !== url.origin) {
           request.resume();
-          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change settings from the local studio.");
+          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change settings from this studio.");
         }
         const input = await readJson(request);
         if (!isRecord(input) || Object.keys(input).length !== 1 ||
@@ -191,9 +191,9 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
       }
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
           ((storyboardPost || renderAction || planning) && request.method === "POST") || deleteRequest) {
-        if (request.headers.origin !== `http://${host}`) {
+        if (request.headers.origin !== url.origin) {
           request.resume();
-          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from the local studio.");
+          throw new RequestError(403, "LOCAL_ORIGIN_REQUIRED", "Change projects from this studio.");
         }
         if (deleteRequest) {
           request.resume();

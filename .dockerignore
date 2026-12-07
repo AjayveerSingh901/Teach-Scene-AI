@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!app/
+!app/**
+!prototype/
+!prototype/**
+!scripts/
+!scripts/**
+**/.env*
