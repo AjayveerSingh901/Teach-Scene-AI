@@ -6,6 +6,10 @@
   "outputDirectory": "vercel-output",
   "rewrites": [
     {
+      "source": "/",
+      "destination": "https://teachscene-ai.onrender.com/"
+    },
+    {
       "source": "/:path*",
       "destination": "https://teachscene-ai.onrender.com/:path*"
     }
