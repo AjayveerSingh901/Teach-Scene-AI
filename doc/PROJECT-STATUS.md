@@ -623,9 +623,11 @@ The approved account screens now support the local studio. Hosted authentication
 
 - Added a Linux container build for the web server and its existing workers. The image includes Chromium, FFmpeg, FFprobe and a rendering font, runs as a non-root user, and excludes local environment files from the build context. Cloud image build and the public URL remain to be verified.
 
-- Render deployed the Linux container in SQLite mode and returned HTTP 200 from its HTTPS health endpoint. The Vercel project routes to Render. Its first build rejected an empty output directory, so the build now writes a static marker. Public Vercel smoke checks remain pending.
+- Render built and deployed the Linux container for the Node app and its workers. [Render backend](https://teachscene-ai.onrender.com/)
+- The GitHub main branch deploys the public Vercel project, which forwards the homepage and application routes to Render. The public HTTPS smoke check passed for homepage and asset delivery, health, the private Studio redirect, rejection of foreign origins, disposable sign-up, Secure cookies, and sign-out. [Public TeachScene AI](https://teach-scene-ai.vercel.app/)
+- The hosted service uses temporary SQLite on Render Free. The production Atlas database, private versioned S3 bucket, and live AI and Meta provider configuration are deferred. Production rendering and publishing still require a hosted end-to-end check.
 
 ## What we’ll build next
-1. **Production deployment.** Connect the GitHub repository to the production Vercel project. Configure the web runtime, a persistent render and publishing worker, the production Atlas database, and private media storage. Verify account creation, storyboard generation, rendering, playback, and download on the deployed URL.
+1. **Production storage and provider setup.** Connect the hosted Node app and worker to the production Atlas database and a private, versioned S3 bucket. Configure Gemini and ElevenLabs on Render. Verify account persistence, storyboard generation, rendering, playback, and download on the deployed URL.
 2. **Live Instagram verification.** Register the production HTTPS callback in Meta, connect the tester account, and publish one controlled Reel. Verify the exported version, caption, disclosure, and reconnect behavior.
 3. **Publishing schedules.** Add scheduling, rescheduling, and cancellation after the live check.
