@@ -327,7 +327,7 @@ export function IdeaEditor({ projectUrl, initialProject }: {
       notice={storyboard.notice || (job?.status === "failed" ? job.failure?.message : undefined)}
       onBack={storyboard.edit} onReview={storyboard.review} onRevise={storyboard.revise}
       approving={render.active || render.submitting || dirty || saving}
-      approvedStoryboardId={render.job?.input.storyboardVersionId} approvedVoice={render.job?.input.voicePreset}
+      approvedStoryboardId={render.job?.input.storyboardVersionId} approvedVoice={render.job?.input.voicePreset} approvedVoiceLabel={render.job?.input.voiceLabel}
       editingExport={editingStoryboardId === storyboard.selectedId}
       onCreateStoryboard={() => void generate()}
       creatingStoryboard={(storyboard.active || storyboard.submitting) && job?.type !== "storyboard_revision"}

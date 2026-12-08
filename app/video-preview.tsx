@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { voiceLabels } from "./render-types.js";
+import { narrationLabel } from "./render-types.js";
 import { DeliveryPlayer } from "./delivery-player.js";
 import { LibraryIcon } from "./library-icons.js";
 import { videoScreenHref } from "./video-links.js";
@@ -168,7 +168,7 @@ export function VideoPreview({ projectUrl, latestId, title, onBack, progress, mu
           Video version
           <select value={version.id} onChange={event => chooseVersion(event.target.value)}>
             {versions.map(item => <option key={item.id} value={item.id}>
-              {item.id === latestId ? "Latest · " : "Prior verified · "}{dateFormat.format(new Date(item.approvedAt))} · {duration(item.durationMs)}{item.voicePreset && " · " + voiceLabels[item.voicePreset]}
+              {item.id === latestId ? "Latest · " : "Prior verified · "}{dateFormat.format(new Date(item.approvedAt))} · {duration(item.durationMs)}{item.voicePreset && " · " + narrationLabel(item.voicePreset, item.voiceLabel)}
             </option>)}
           </select>
         </label>

@@ -1,18 +1,26 @@
 export const voiceLabels = { sarah: "Sarah", george: "George", windows: "Windows narrator" } as const;
-export type VoicePreset = keyof typeof voiceLabels;
+export type VoicePreset = keyof typeof voiceLabels | `custom-${string}`;
+
+export function narrationLabel(preset: VoicePreset, savedLabel?: string): string {
+  return savedLabel ?? (isLegacyVoice(preset) ? voiceLabels[preset] : "Custom narrator");
+}
+
+function isLegacyVoice(preset: string): preset is keyof typeof voiceLabels {
+  return Object.hasOwn(voiceLabels, preset);
+}
 export type NarrationOptions = {
   defaultVoice: VoicePreset | null;
   voices: { id: VoicePreset; label: string; previewUrl: string | null }[];
 };
 
 export function isVoicePreset(value: unknown): value is VoicePreset {
-  return typeof value === "string" && Object.hasOwn(voiceLabels, value);
+  return typeof value === "string" && (isLegacyVoice(value) || /^custom-[a-f0-9]{24}$/.test(value));
 }
 
 export type VideoVersion = {
   id: string; projectId: string; storyboardVersionId: string; renderJobId: string;
   parentVideoVersionId: string | null; durationMs: number; width: number; height: number;
-  voicePreset: VoicePreset; fps: number; bytes: number; approvedAt: string; mimeType: "video/mp4"; streamUrl: string; downloadUrl: string;
+  voicePreset: VoicePreset; voiceLabel?: string; fps: number; bytes: number; approvedAt: string; mimeType: "video/mp4"; streamUrl: string; downloadUrl: string;
 };
 export type VideoPage = { items: VideoVersion[]; nextCursor: string | null };
 
@@ -31,7 +39,7 @@ export type RenderJob = {
   status: "queued" | "running" | "succeeded" | "failed";
   stage: RenderStage;
   progressPercent: number | null;
-  input: { storyboardVersionId: string; voicePreset: VoicePreset; baseVideoVersionId?: string; sourceVideoVersionId?: string };
+  input: { storyboardVersionId: string; voicePreset: VoicePreset; voiceLabel?: string; baseVideoVersionId?: string; sourceVideoVersionId?: string };
   result: { videoVersionId: string; becameLatestReady: boolean } | null;
   failure: { code: string; message: string; retryable: boolean } | null;
 };

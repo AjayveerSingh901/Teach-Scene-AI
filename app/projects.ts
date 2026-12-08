@@ -13,7 +13,7 @@ import { postCaptionClaimMigration, postDraftMigration, postDraftStore } from ".
 import type { Storyboard } from "./storyboard-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { accountMigration, accountStore } from "./accounts.js";
-import { captionRenderMigration, narrationVoiceMigration, renderMigration, renderRecoveryMigration, renderStore, rerenderMigration } from "./render-store.js";
+import { captionRenderMigration, configurableVoiceMigration, narrationVoiceMigration, renderMigration, renderRecoveryMigration, renderStore, rerenderMigration } from "./render-store.js";
 
 export type Cursor = { updatedAtMs: number; id: string };
 export type LibraryOptions = {
@@ -87,7 +87,7 @@ export function openProjects() {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
     }
     if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
-    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16 && row?.user_version !== 17 && row?.user_version !== 18) throw new Error("Unsupported TeachScene AI database version.");
+    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16 && row?.user_version !== 17 && row?.user_version !== 18 && row?.user_version !== 19) throw new Error("Unsupported TeachScene AI database version.");
   });
 
   if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
@@ -130,6 +130,18 @@ export function openProjects() {
     if (db.prepare("PRAGMA user_version").get()?.user_version === 16) db.exec(narrationVoiceMigration);
     if (db.prepare("PRAGMA user_version").get()?.user_version === 17) db.exec(rerenderMigration);
   });
+  if (db.prepare("PRAGMA user_version").get()?.user_version === 18) {
+    db.exec("PRAGMA foreign_keys = OFF;");
+    try {
+      transaction(db, () => {
+        if (db.prepare("PRAGMA user_version").get()?.user_version !== 18) return;
+        db.exec(configurableVoiceMigration);
+        if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Voice migration left invalid references.");
+      });
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON;");
+    }
+  }
   const instagram = instagramStore(db, operation => transaction(db, operation));
   const postDrafts = postDraftStore(db, operation => transaction(db, operation));
   const planning = planningStore(db, operation => transaction(db, operation));

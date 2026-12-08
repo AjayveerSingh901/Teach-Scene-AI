@@ -6,9 +6,9 @@ import { join } from "node:path";
 import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
 import { atlasMedia } from "./atlas-media.js";
 import type { AtlasProjectHead } from "./atlas-workspace.js";
-import { narrationSettings, type NarrationSettings } from "./narration-voices.js";
+import { narrationOptions, narrationSettings, type NarrationSettings } from "./narration-voices.js";
 import { renderInput, type RenderWorkerReport } from "./render-store.js";
-import { voiceLabels, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
+import { narrationLabel, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { atlasStoryboards } from "./atlas-storyboards.js";
 
@@ -124,6 +124,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     const id = randomUUID();
     const job: RenderJob = { id, projectId: project._id, type: "render", attempt: 1, status: "queued", stage: "queued",
       progressPercent: null, input: { storyboardVersionId: storyboardId, voicePreset,
+        ...(narration?.label ? { voiceLabel: narration.label } : {}),
         ...(sourceVideoId ? { sourceVideoVersionId: sourceVideoId } : {}) }, result: null, failure: null };
     await jobs.insertOne({ _id: id, job, sequence: project.renderSequence!, approvedAtMs: Date.now(), narration }, { session });
     await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, latestRenderId: id, displayStage: "queued" } }, { session });
@@ -149,7 +150,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         throw new StoryboardError("STORYBOARD_REVISION_PENDING_CONFLICT", "Wait for the storyboard revision to finish before generating a video.");
       }
       renderInput(board);
-      const voice = requestedVoice ?? (narrationSettings("sarah") ? "sarah" : "windows");
+      const voice = requestedVoice ?? narrationOptions(false).defaultVoice ?? "windows";
       return queue(project, storyboardId, voice, narrationSettings(voice), session);
     });
   }
@@ -270,7 +271,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
             message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again.", retryable: false }
             : report.narrationFailed ? { code: "NARRATION_FAILED",
-              message: "Couldn’t generate narration with " + voiceLabels[row.job.input.voicePreset] + ". Check ElevenLabs access or quota and retry.", retryable: true } : failed;
+              message: "Couldn’t generate narration with " + narrationLabel(row.job.input.voicePreset, row.job.input.voiceLabel) + ". Check ElevenLabs access or quota and retry.", retryable: true } : failed;
           await finish(row, token, { failure });
           return;
         }
@@ -284,7 +285,8 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         const { sha256, ...specs } = info;
         const video: VideoVersion = { ...specs, id, projectId: row.job.projectId, storyboardVersionId: board.id,
           renderJobId: row._id, parentVideoVersionId: row.job.input.sourceVideoVersionId ?? null,
-          voicePreset: row.job.input.voicePreset, approvedAt: new Date(row.approvedAtMs).toISOString(),
+          voicePreset: row.job.input.voicePreset, ...(row.job.input.voiceLabel ? { voiceLabel: row.job.input.voiceLabel } : {}),
+          approvedAt: new Date(row.approvedAtMs).toISOString(),
           mimeType: "video/mp4", streamUrl: url + "/stream", downloadUrl: url + "/download" };
         // An unacknowledged transaction can still have committed. Delete only when the database confirms it did not publish.
         uncommittedFile = undefined;

@@ -652,6 +652,18 @@ The account screens run locally and on the public deployment. Durable storage fo
 
 - Live browser QA reproduced a blank My Videos page after a successful sign-up. The browser bundle threw React is not defined because the Docker context omitted tsconfig.json and esbuild used the classic JSX transform.
 - The Docker build now copies the shared TypeScript config before compiling the Studio so the React JSX runtime is bundled.
+- Render deployed commit b7f01a7. On the public Vercel URL, browser checks passed for new sign-up, sign-out, rejection of a wrong password, sign-in with an existing Atlas account, My Videos rendering, and opening the new-project editor. Typechecking, the production build, and all 13 tests passed. A bundle comparison reproduced the unbound React reference without tsconfig.json.
+
+### Production S3 bucket
+
+- Created teachscene-ai-prod-media-7f3c9a in us-east-1. The S3 console confirmed Bucket Versioning is enabled, Block Public Access is on, and SSE-S3 encryption is active.
+- Created the programmatic IAM user teachscene-render-s3 with one policy scoped to teachscene/video/ in this bucket. It can upload, read, and clean up objects and object versions under that prefix. AWS credential entry in Render and the live upload and download check are pending.
+
+### Render-configurable narration voices
+
+- The Studio loads up to five ElevenLabs voice choices from **TEACHSCENE_VOICE_1** through **TEACHSCENE_VOICE_5**. Each slot holds a display name and voice ID separated by a pipe. The first valid slot is the default. See the [configuration guide](../README.md#configure-studio-narration-voices).
+- New approvals snapshot the voice ID, model, and display name. Existing jobs and exports keep their original narration settings. Replacing an ID makes stale selections unavailable. SQLite migration 19 preserves render history and accepts custom presets. Atlas uses its existing render settings snapshot.
+- TypeScript, the production build, and all 13 tests passed. Focused checks verified the configured order, skipped invalid and duplicate entries, preview routing with a mocked provider, rejection of a stale selection, and preservation of SQLite version 18 render and export references. Live voice playback is pending.
 
 ## What we’ll build next
 | Order | Milestone | Completion check |

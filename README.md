@@ -60,6 +60,12 @@ npm run dev
 
 Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg, FFprobe, and the ElevenLabs credentials used for narration. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
 
+### Configure Studio narration voices
+
+Set **TEACHSCENE_VOICE_1** through **TEACHSCENE_VOICE_5** in the Render web service environment or in the local Studio environment. Each value uses **Name|ElevenLabsVoiceId**, for example **Talia|OZ0L6eISlOejga3XjDFt**. Blank slots are skipped, duplicate voice IDs use the first slot, and the first valid cloud voice is selected by default. Leave all five slots empty to use the legacy Studio catalog. Set **ELEVENLABS_API_KEY** to an account with access to the configured voices.
+
+On Render, choose **Save and deploy** and reload the Studio when the deploy is live. Existing renders retain their approved voice and label. The standalone prototype still uses **ELEVENLABS_VOICE_ID**.
+
 Enable S3 Versioning before rendering for playback, downloads, and direct Instagram publishing. The web runtime and publishing worker sign the verified object version and need s3:GetObjectVersion. Unpublished render cleanup uses s3:DeleteObjectVersion for versioned objects. Render earlier unversioned S3 exports again after enabling versioning. [S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/versioning-workflows.html) [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) [DeleteObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
 
 ### Test Instagram Reels publishing

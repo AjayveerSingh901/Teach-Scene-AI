@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import type { Project } from "./project-types.js";
-import { voiceLabels, type RenderJob, type RenderStage, type VoicePreset } from "./render-types.js";
+import { narrationLabel, type RenderJob, type RenderStage, type VoicePreset } from "./render-types.js";
 
 const steps = [
   ["queued", "Queued", "Queued"],
@@ -202,7 +202,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
           <h1 id="rendering-heading">{captionRender ? "Updating your captions" : "Rendering your video"}</h1>
           <span className="render-format"><LibraryIcon name="portrait" />9:16 · Vertical</span>
         </header>
-        {!captionRender && <p className="context">Narrator: {voiceLabels[job.input.voicePreset]}</p>}
+        {!captionRender && <p className="context">Narrator: {narrationLabel(job.input.voicePreset, job.input.voiceLabel)}</p>}
         <div className="render-current-stage">
           <div className="render-current-heading">
             <p role="status">{label}</p>

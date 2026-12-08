@@ -7,7 +7,7 @@ import { checkStoryboardRender } from "./storyboard-render.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { Storyboard } from "./storyboard-types.js";
 import { narrationSettings } from "./narration-voices.js";
-import { voiceLabels } from "./render-types.js";
+import { narrationLabel } from "./render-types.js";
 import type { CaptionEdit, RenderJob, RenderStage, VideoPage, VideoVersion, VoicePreset } from "./render-types.js";
 
 export const renderMigration = `
@@ -99,6 +99,48 @@ export const rerenderMigration = `
   PRAGMA user_version = 18;
 `;
 
+export const configurableVoiceMigration = `
+  CREATE TABLE render_jobs_v19 (
+    id TEXT PRIMARY KEY NOT NULL,
+    project_id TEXT NOT NULL,
+    storyboard_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed')),
+    stage TEXT NOT NULL,
+    progress_percent INTEGER,
+    approved_at_ms INTEGER NOT NULL,
+    failure_json TEXT,
+    claim_token TEXT,
+    lease_until_ms INTEGER,
+    attempt INTEGER NOT NULL DEFAULT 1 CHECK (attempt >= 1),
+    base_video_id TEXT REFERENCES video_versions(id),
+    caption_input_json TEXT CHECK (json_valid(caption_input_json)),
+    voice_preset TEXT NOT NULL DEFAULT 'windows',
+    voice_settings_json TEXT,
+    rerender_source_video_id TEXT REFERENCES video_versions(id),
+    CHECK ((base_video_id IS NULL) = (caption_input_json IS NULL)),
+    CHECK (rerender_source_video_id IS NULL OR base_video_id IS NULL),
+    CHECK ((voice_settings_json IS NULL AND voice_preset = 'windows') OR
+      (voice_settings_json IS NOT NULL AND json_valid(voice_settings_json) AND voice_preset <> 'windows')),
+    FOREIGN KEY (project_id, storyboard_id) REFERENCES storyboard_versions(project_id, id)
+  ) STRICT;
+  INSERT INTO render_jobs_v19 (rowid,id,project_id,storyboard_id,status,stage,progress_percent,approved_at_ms,
+    failure_json,claim_token,lease_until_ms,attempt,base_video_id,caption_input_json,voice_preset,voice_settings_json,rerender_source_video_id)
+    SELECT rowid,id,project_id,storyboard_id,status,stage,progress_percent,approved_at_ms,
+    failure_json,claim_token,lease_until_ms,attempt,base_video_id,caption_input_json,voice_preset,voice_settings_json,rerender_source_video_id
+    FROM render_jobs;
+  DROP TABLE render_jobs;
+  ALTER TABLE render_jobs_v19 RENAME TO render_jobs;
+  CREATE UNIQUE INDEX one_running_video_render ON render_jobs(status) WHERE status = 'running';
+  CREATE UNIQUE INDEX one_approval_per_storyboard ON render_jobs(project_id,storyboard_id)
+    WHERE base_video_id IS NULL AND rerender_source_video_id IS NULL;
+  CREATE INDEX render_job_project ON render_jobs(project_id);
+  PRAGMA user_version = 19;
+`;
+
+function savedVoiceLabel(settings: unknown): string | undefined {
+  return typeof settings === "string" ? JSON.parse(settings).label : undefined;
+}
+
 function renderFailure(failure: RenderJob["failure"]): RenderJob["failure"] {
   if (failure?.code === "RENDER_FAILED" || failure?.code === "RENDER_INTERRUPTED") return { ...failure, retryable: true };
   return failure;
@@ -176,6 +218,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       id, projectId: String(row.project_id), type: row.base_video_id ? "caption_render" : "render", attempt: Number(row.attempt), status: row.status as RenderJob["status"],
       stage: row.stage as RenderStage, progressPercent: row.progress_percent as number | null,
       input: { storyboardVersionId: String(row.storyboard_id), voicePreset: row.voice_preset as VoicePreset,
+        voiceLabel: savedVoiceLabel(row.voice_settings_json),
         ...(row.base_video_id ? { baseVideoVersionId: String(row.base_video_id) } : {}),
         ...(row.rerender_source_video_id ? { sourceVideoVersionId: String(row.rerender_source_video_id) } : {}),
       },
@@ -191,7 +234,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       id, projectId: String(row.project_id), storyboardVersionId: String(row.storyboard_id),
       renderJobId: String(row.render_job_id), parentVideoVersionId: row.base_video_id ? String(row.base_video_id) : null,
       durationMs: Number(row.duration_ms), width: Number(row.width), height: Number(row.height),
-      voicePreset: row.voice_preset as VoicePreset, fps: Number(row.fps), bytes: Number(row.byte_count),
+      voicePreset: row.voice_preset as VoicePreset, voiceLabel: savedVoiceLabel(row.voice_settings_json), fps: Number(row.fps), bytes: Number(row.byte_count),
       approvedAt: new Date(Number(row.approved_at_ms)).toISOString(),
       mimeType: "video/mp4", streamUrl: `${url}/stream`, downloadUrl: `${url}/download`,
     };
@@ -403,7 +446,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         if (stopped) return;
         const failure = durationOutsideRange
           ? { code: "NARRATION_DURATION_OUT_OF_RANGE", message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again." }
-          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${voiceLabels[row.voice_preset as VoicePreset]}. Check ElevenLabs access or quota and retry.` }
+          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${narrationLabel(row.voice_preset as VoicePreset, savedVoiceLabel(row.voice_settings_json))}. Check ElevenLabs access or quota and retry.` }
             : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
         failed.run(JSON.stringify({ ...failure, retryable: !durationOutsideRange }), id, token);
       }

@@ -1,5 +1,5 @@
 import { NarrationPicker } from "./narration-picker.js";
-import { voiceLabels, type VoicePreset } from "./render-types.js";
+import { narrationLabel, type VoicePreset } from "./render-types.js";
 import { StudioHeader } from "./studio-header.js";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Project } from "./project-types.js";
@@ -178,12 +178,12 @@ function StoryboardScene({ scene, index, updating, changed }: {
 }
 
 export function StoryboardReview({ id, projectTitle, currentId, currentRevision, earlierIds, busy, draftDirty,
-  activeRevision, notice, onBack, onReview, onRevise, approving, approvedStoryboardId, approvedVoice, onApprove, onRestart, renderProgress, editingExport, creatingStoryboard, onCreateStoryboard }: {
+  activeRevision, notice, onBack, onReview, onRevise, approving, approvedStoryboardId, approvedVoice, approvedVoiceLabel, onApprove, onRestart, renderProgress, editingExport, creatingStoryboard, onCreateStoryboard }: {
   id: string; projectTitle: string; currentId: string | null; currentRevision: number; earlierIds: string[]; busy: boolean; draftDirty: boolean;
   activeRevision: StoryboardJob | null; notice?: string; onBack: () => void;
   onReview: (id: string) => void; onRevise: (id: string, instruction: string, targetSceneId?: string) => void;
   editingExport: boolean; creatingStoryboard: boolean; onCreateStoryboard: () => void;
-  approving: boolean; approvedStoryboardId?: string; approvedVoice?: VoicePreset; onApprove: (id: string, voice: VoicePreset) => void; onRestart?: () => void; renderProgress: ReactNode;
+  approving: boolean; approvedStoryboardId?: string; approvedVoice?: VoicePreset; approvedVoiceLabel?: string; onApprove: (id: string, voice: VoicePreset) => void; onRestart?: () => void; renderProgress: ReactNode;
 }) {
   const [board, setBoard] = useState<Storyboard | null>(null);
   const [error, setError] = useState("");
@@ -238,7 +238,7 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
             </div>
             <ReviewHistory board={board} currentId={currentId} earlierIds={earlierIds} revising={Boolean(revision)} onReview={onReview} />
           </div>
-          {isCurrent && (approved && approvedVoice ? <p className="board-voice-picker">Narrator: {voiceLabels[approvedVoice]}</p> :
+          {isCurrent && (approved && approvedVoice ? <p className="board-voice-picker">Narrator: {narrationLabel(approvedVoice, approvedVoiceLabel)}</p> :
             !approved && <NarrationPicker value={voice} onChange={setVoice} disabled={busy || approving} />)}
           <div className="board-actionbar">
             <div className="board-actions">
