@@ -11,6 +11,7 @@ USER node
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci
 
+COPY --chown=node:node tsconfig.json ./
 COPY --chown=node:node app ./app
 COPY --chown=node:node prototype ./prototype
 COPY --chown=node:node scripts ./scripts

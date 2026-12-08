@@ -1,10 +1,26 @@
 # TeachScene AI Project Status
 
-Updated 7 December 2026.
+Updated 8 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
 Update this document in the same change as each feature. Record the outcome, where it lives, how it was verified, and what is pending. Mark a feature **Verified** only after it has passed a relevant check. Record failures or verification limits when they apply.
+
+## From prototype to the live Studio
+
+TeachScene AI helps educators, creators, and brands turn an idea into a short educational video with narration, synchronized motion graphics, and automatic on-screen captions. The creator enters a topic, reviews one combined script and storyboard, approves a render, then opens Video or Share.
+
+| Milestone | What we built | Verification |
+| --- | --- | --- |
+| Product definition and design | V1 PRD, system design, API and database contracts, and Stitch designs for the homepage, account screens, and Studio. | The approved designs informed the responsive site and creator workflow. |
+| Working video prototype | Remotion rendering, narrated scenes, motion cues and captions on the same timeline, and vertical MP4 export. Added supported motion scenes for examples such as braking distance and solar eclipses. | The local prototype and Studio produced and played verified MP4s. |
+| Private creator workspace | Responsive homepage, sign-up and sign-in, account-scoped My Videos, project search and deletion, and separate Idea, Storyboard, Video, and Share screens. | Local browser checks covered account isolation and project navigation. Public smoke checks covered account creation, private Studio access, and sign-out. |
+| Idea to approved video | Topic title and optional explanation, Gemini storyboard generation, scene-level or whole-storyboard revisions, voice selection, render progress and cancellation, recovery, and versioned re-rendering. Video previews and downloads the selected export. | Live Gemini generation and revision passed in the Atlas development workspace. Local browser and rendering checks covered narration, playback, recovery, and previous exports. |
+| Planning and sharing | Optional AI planning and reusable teaching formats in SQLite Studio. Share adds per-export post drafts, AI caption suggestions, manual download and copy, and an Instagram connection and immediate Reel publishing flow. | Planning and format reuse were checked locally. Instagram OAuth and publishing were checked with simulated Meta responses. |
+| Atlas and S3 integration | Atlas support for accounts, projects, storyboards, rendering, post drafts and Instagram. S3 support for private, version-specific playback, downloads, and Instagram handoff. | Atlas development and simulated S3 checks passed. The public deployment still needs production storage and provider configuration. |
+| Public deployment | GitHub main deploys to Vercel, which routes the public site to the Node app and workers on Render. | The public page and assets loaded. Secure cookies, sign-up, private Studio access, and sign-out passed from the production URL. |
+
+**Current live state** The [public site](https://teach-scene-ai.vercel.app/) uses MongoDB Atlas on Render. Hosted account and project persistence passed a controlled restart. Hosted Gemini, ElevenLabs, S3, and live Instagram publishing are pending. Automatic on-screen captions are part of rendering. Manual video-caption editing was removed from the Video screen, and Share post captions are a separate feature.
 
 ## Feature status
 
@@ -29,12 +45,12 @@ Update this document in the same change as each feature. Record the outcome, whe
 | 17 | Project navigation and render resume fixes | Verified | Show the browser 404, create a fresh draft after a deleted retry, and reopen the approved storyboard. |
 | 18 | MP4 export for custom storyboards | Verified locally | Render, play, and download a narrated and captioned vertical MP4 from an approved diagram or process storyboard. |
 
-The approved account screens now support the local studio. Hosted authentication and persistence are future product work.
+The account screens run locally and on the public deployment. Durable storage for hosted accounts and projects is the next milestone.
 
 ## Build and hosting decisions
 
 - The local studio includes the homepage, accounts, My Videos, and the first verified captioned MP4. SQLite is the local workspace database.
-- Use MongoDB Atlas for the hosted product database. Media storage and its migration will be discussed separately.
+- Use MongoDB Atlas for the hosted product database and private, versioned S3 for hosted exports.
 - Verified the staging Atlas connection from the local workstation. The application database user authenticated with `readWrite` on `teachscene_staging` and passed a read-only connectivity and collection-list check. SQLite remains the default. The opt-in Atlas preview runs accounts, drafts, and storyboard generation and revision against staging.
 
 ## Evidence
@@ -627,7 +643,20 @@ The approved account screens now support the local studio. Hosted authentication
 - The GitHub main branch deploys the public Vercel project, which forwards the homepage and application routes to Render. The public HTTPS smoke check passed for homepage and asset delivery, health, the private Studio redirect, rejection of foreign origins, disposable sign-up, Secure cookies, and sign-out. [Public TeachScene AI](https://teach-scene-ai.vercel.app/)
 - The hosted service uses temporary SQLite on Render Free. The production Atlas database, private versioned S3 bucket, and live AI and Meta provider configuration are deferred. Production rendering and publishing still require a hosted end-to-end check.
 
+### Production Atlas verified on 8 December 2026
+
+- Render started in Atlas mode using the production database teachscene_prod. A disposable account created a project through the public Vercel URL and reopened it after signing out and back in. A second account received 404 for that project.
+- Render recorded a controlled restart and logged Atlas startup from a new instance. The same disposable account signed in again and reopened the identical saved project. Production S3, AI provider configuration, and Instagram remain pending.
+
+### Public Studio dashboard build fix
+
+- Live browser QA reproduced a blank My Videos page after a successful sign-up. The browser bundle threw React is not defined because the Docker context omitted tsconfig.json and esbuild used the classic JSX transform.
+- The Docker build now copies the shared TypeScript config before compiling the Studio so the React JSX runtime is bundled.
+
 ## What we’ll build next
-1. **Production storage and provider setup.** Connect the hosted Node app and worker to the production Atlas database and a private, versioned S3 bucket. Configure Gemini and ElevenLabs on Render. Verify account persistence, storyboard generation, rendering, playback, and download on the deployed URL.
-2. **Live Instagram verification.** Register the production HTTPS callback in Meta, connect the tester account, and publish one controlled Reel. Verify the exported version, caption, disclosure, and reconnect behavior.
-3. **Publishing schedules.** Add scheduling, rescheduling, and cancellation after the live check.
+| Order | Milestone | Completion check |
+| --- | --- | --- |
+| 1 | Production MongoDB Atlas, verified | A disposable account and project survived a Render restart. A second account received 404 for the owner’s project. |
+| 2 | Private S3 and production rendering | Connect a private, versioned bucket. Configure Gemini and ElevenLabs on Render. From the public Studio, create and revise a storyboard, pick a voice, render a video, play and download the same verified MP4, and confirm it remains available after a restart. |
+| 3 | Live Instagram verification | Register the production HTTPS callback in Meta. Connect the tester account, publish one controlled Reel, and check the selected export, post caption, AI disclosure, sharing history, and reconnect behavior. |
+| 4 | Publishing schedules | Add schedule, reschedule, and cancel actions after the live Reel succeeds. Verify time-zone handling and that a worker restart cannot publish the same scheduled post twice. |
