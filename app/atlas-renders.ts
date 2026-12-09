@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
 import { atlasMedia } from "./atlas-media.js";
 import type { AtlasProjectHead } from "./atlas-workspace.js";
+import { studioSpeechConfig } from "../prototype/providers.mjs";
 import { narrationOptions, narrationSettings, type NarrationSettings } from "./narration-voices.js";
 import { renderInput, type RenderWorkerReport } from "./render-store.js";
 import { narrationLabel, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
@@ -118,7 +119,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
   async function queue(project: AtlasProjectHead, storyboardId: string, voicePreset: VoicePreset,
       narration: NarrationSettings | null, session: ClientSession, sourceVideoId?: string) {
     if (project.activeRenderId) throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish.");
-    if (voicePreset === "windows" ? process.platform !== "win32" : !narration || !process.env.ELEVENLABS_API_KEY?.trim()) {
+    if (voicePreset === "windows" ? process.platform !== "win32" : !narration || !studioSpeechConfig(narration)) {
       throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
     }
     const id = randomUUID();
@@ -271,7 +272,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
             message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again.", retryable: false }
             : report.narrationFailed ? { code: "NARRATION_FAILED",
-              message: "Couldn’t generate narration with " + narrationLabel(row.job.input.voicePreset, row.job.input.voiceLabel) + ". Check ElevenLabs access or quota and retry.", retryable: true } : failed;
+              message: "Couldn’t generate narration with " + narrationLabel(row.job.input.voicePreset, row.job.input.voiceLabel) + ". Check the narration provider’s access or quota and retry.", retryable: true } : failed;
           await finish(row, token, { failure });
           return;
         }

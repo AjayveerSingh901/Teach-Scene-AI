@@ -32,7 +32,7 @@ export function NarrationPicker({ value, onChange, disabled }: {
         setCatalogError(false);
         setRetry(attempt => attempt + 1);
       }}>Retry</button>
-    </div> : options && options.voices.length === 0 ? <span role="status">Configure ElevenLabs to enable narration.</span>
+    </div> : options && options.voices.length === 0 ? <span role="status">Configure a speech provider to enable narration.</span>
       : !options || !choice ? <span role="status">Loading voices…</span> : <div className="board-voice-picker-controls">
       <select id="narration-voice" value={choice.id} disabled={disabled} onChange={event => {
         const next = options.voices.find(item => item.id === event.currentTarget.value);
@@ -76,6 +76,6 @@ function NarrationSample({ url, label, disabled }: { url: string; label: string;
       <LibraryIcon name={status === "playing" ? "pause" : "play"} />
       {status === "playing" ? "Stop" : status === "loading" ? "Loading…" : "Listen"}
     </button>
-    {status === "error" && <span className="board-voice-picker-error" role="alert">Couldn’t play this sample. Check ElevenLabs access and try again.</span>}
+    {status === "error" && <span className="board-voice-picker-error" role="alert">Couldn’t play this sample. Check the narration provider’s access and try again.</span>}
   </>;
 }

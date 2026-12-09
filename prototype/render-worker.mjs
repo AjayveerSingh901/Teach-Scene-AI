@@ -4,7 +4,7 @@ import {createReadStream} from 'node:fs';
 import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {browserPath, renderCaptionVideo, renderVideo, verifyVideo} from './media.mjs';
-import {narrateScene} from './providers.mjs';
+import {narrateScene, studioSpeechConfig} from './providers.mjs';
 import {applyCaptionEdits, captionPatches, readCaptionSource} from './caption-edit.mjs';
 import {buildTimeline, NarrationDurationError, validateStoryboard} from './timeline.mjs';
 
@@ -43,8 +43,8 @@ process.once('message', async ({storyboard, caption, directory, narration}) => {
       validateStoryboard(storyboard);
       const inputs = join(directory, 'inputs');
       await mkdir(inputs, {recursive: true});
-      const speech = narration ? { ...narration, speechProvider: 'elevenlabs', elevenKey: process.env.ELEVENLABS_API_KEY?.trim() } : null;
-      if (speech && !speech.elevenKey) throw new Error('The ElevenLabs API key is missing.');
+      const speech = narration ? studioSpeechConfig(narration) : null;
+      if (narration && !speech) throw new Error('The approved narration provider is not configured.');
       const tracks = [];
       for (const scene of storyboard.scenes) {
         tracks.push(await narrateScene(scene, scene.id, audio, inputs, speech, signal));

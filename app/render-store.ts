@@ -6,7 +6,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { checkStoryboardRender } from "./storyboard-render.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { Storyboard } from "./storyboard-types.js";
-import { narrationSettings } from "./narration-voices.js";
+import { studioSpeechConfig } from "../prototype/providers.mjs";
+import { narrationSettings, type NarrationSettings } from "./narration-voices.js";
 import { narrationLabel } from "./render-types.js";
 import type { CaptionEdit, RenderJob, RenderStage, VideoPage, VideoVersion, VoicePreset } from "./render-types.js";
 
@@ -294,7 +295,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         const voice = requestedVoice ?? "windows";
         const settings = narrationSettings(voice);
         if (voice !== "windows" && !settings) {
-          throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure ElevenLabs or choose the Windows narrator.");
+          throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
         }
         insert.run(id, projectId, storyboardId, now, voice, settings ? JSON.stringify(settings) : null);
       }
@@ -323,8 +324,8 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const board = getBoard(storyboardId);
       if (!board) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
       renderInput(board);
-      if (source.narration && !process.env.ELEVENLABS_API_KEY?.trim()) {
-        throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure ElevenLabs to use this export’s narrator.");
+      if (source.narration && !studioSpeechConfig(JSON.parse(source.narration) as NarrationSettings)) {
+        throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure the original narration provider to use this export’s narrator.");
       }
       const id = randomUUID();
       const now = Date.now();
@@ -446,7 +447,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         if (stopped) return;
         const failure = durationOutsideRange
           ? { code: "NARRATION_DURATION_OUT_OF_RANGE", message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again." }
-          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${narrationLabel(row.voice_preset as VoicePreset, savedVoiceLabel(row.voice_settings_json))}. Check ElevenLabs access or quota and retry.` }
+          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${narrationLabel(row.voice_preset as VoicePreset, savedVoiceLabel(row.voice_settings_json))}. Check the narration provider’s access or quota and retry.` }
             : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
         failed.run(JSON.stringify({ ...failure, retryable: !durationOutsideRange }), id, token);
       }

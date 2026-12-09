@@ -62,6 +62,10 @@ Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLit
 
 ### Configure Studio narration voices
 
+**Azure Speech F0.** Create a Speech resource on the F0 pricing tier. Set **AZURE_SPEECH_KEY** and **AZURE_SPEECH_REGION** (the resource region code) in your local environment or in the Render web service environment. When both settings are present, the Studio offers the Indian English voices **Neerja** and **Prabhat**, with Neerja selected by default. Use **Listen** to check a voice before generating a video. The render worker uses Azure word timings for captions and motion cues. ElevenLabs remains available for previously approved ElevenLabs jobs when its credentials are present.
+
+**ElevenLabs.** The Studio uses the ElevenLabs catalog for new approvals when Azure Speech is unconfigured.
+
 Set **TEACHSCENE_VOICE_1** through **TEACHSCENE_VOICE_5** in the Render web service environment or in the local Studio environment. Each value uses **Name|ElevenLabsVoiceId**, for example **Talia|OZ0L6eISlOejga3XjDFt**. Blank slots are skipped, duplicate voice IDs use the first slot, and the first valid cloud voice is selected by default. Leave all five slots empty to use the legacy Studio catalog. Set **ELEVENLABS_API_KEY** to an account with access to the configured voices.
 
 On Render, choose **Save and deploy** and reload the Studio when the deploy is live. Existing renders retain their approved voice and label. The standalone prototype still uses **ELEVENLABS_VOICE_ID**.

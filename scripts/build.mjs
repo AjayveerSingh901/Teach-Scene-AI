@@ -29,7 +29,7 @@ await Promise.all([
     outExtension: { ".js": ".mjs" },
     bundle: true,
     platform: "node",
-    external: ["mongodb", "@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner"],
+    external: ["mongodb", "@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner", "microsoft-cognitiveservices-speech-sdk"],
     target: "node22",
     format: "esm",
   }),

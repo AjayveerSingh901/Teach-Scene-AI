@@ -4,7 +4,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {azureConfig, speakAzure} from './azure-speech.mjs';
+import {azureConfig, azureCredentials, speakAzure, synthesizeAzure} from './azure-speech.mjs';
 import {MODES, validateStoryboard, words} from './timeline.mjs';
 
 const exec = promisify(execFile);
@@ -135,8 +135,22 @@ async function synthesizeElevenLabs(config, narration, signal) {
   return {wav: wrapWav(pcm), alignment: data.alignment};
 }
 
-export async function previewElevenLabs(config, narration) {
-  return (await synthesizeElevenLabs(config, narration)).wav;
+/**
+ * @param {{speechProvider: 'azure', voiceModel: string} |
+ *   {speechProvider?: 'elevenlabs', voiceId: string, voiceModel: string}} settings
+ */
+export function studioSpeechConfig(settings) {
+  if (settings.speechProvider === 'azure') {
+    const credentials = azureCredentials();
+    return credentials ? {...settings, ...credentials} : null;
+  }
+  const elevenKey = process.env.ELEVENLABS_API_KEY?.trim();
+  return elevenKey ? {...settings, speechProvider: /** @type {const} */ ('elevenlabs'), elevenKey} : null;
+}
+
+export async function previewNarration(config, narration, signal) {
+  if (config.speechProvider === 'azure') return (await synthesizeAzure(config, narration, signal)).audio;
+  return (await synthesizeElevenLabs(config, narration, signal)).wav;
 }
 
 async function speakElevenLabs(config, narration, outputFile, signal) {
@@ -169,7 +183,7 @@ export async function narrateScene(scene, id, assetsDir, inputsDir, config, sign
   if (!config) {
     marks = await speakLocal(scene.narration, outputFile, inputsDir, id, signal);
   } else if (config.speechProvider === 'azure') {
-    marks = await speakAzure(config, scene.narration, outputFile);
+    marks = await speakAzure(config, scene.narration, outputFile, signal);
   } else {
     marks = await speakElevenLabs(config, scene.narration, outputFile, signal);
   }

@@ -157,9 +157,9 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           throw new RequestError(404, "VOICE_PREVIEW_UNAVAILABLE", "This voice sample is unavailable.");
         }
         const pending = narrationPreview(preset);
-        if (!pending) throw new RequestError(503, "VOICE_PREVIEW_UNAVAILABLE", "Configure ElevenLabs to listen to this voice.");
+        if (!pending) throw new RequestError(503, "VOICE_PREVIEW_UNAVAILABLE", "Choose an available voice and try again.");
         const audio = await pending.catch(() => {
-          throw new RequestError(502, "VOICE_PREVIEW_FAILED", "Couldn’t play this voice sample. Check ElevenLabs access or quota and try again.");
+          throw new RequestError(502, "VOICE_PREVIEW_FAILED", "Couldn’t play this voice sample. Check the narration provider’s access or quota and try again.");
         });
         response.writeHead(200, { "Content-Type": "audio/wav", "Content-Length": audio.length });
         return response.end(audio);

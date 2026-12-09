@@ -665,10 +665,17 @@ The account screens run locally and on the public deployment. Durable storage fo
 - New approvals snapshot the voice ID, model, and display name. Existing jobs and exports keep their original narration settings. Replacing an ID makes stale selections unavailable. SQLite migration 19 preserves render history and accepts custom presets. Atlas uses its existing render settings snapshot.
 - TypeScript, the production build, and all 13 tests passed. Focused checks verified the configured order, skipped invalid and duplicate entries, preview routing with a mocked provider, rejection of a stale selection, and preservation of SQLite version 18 render and export references. Live voice playback is pending.
 
+### Azure Speech narration in Studio
+
+- A configured Azure Speech resource makes Neerja and Prabhat available for new approvals, with Neerja as the default. Previews and rendering share the provider configuration. Azure word boundaries feed the existing caption and motion timeline.
+- Studio approvals save the provider and voice with the job. Previous ElevenLabs approvals and re-renders keep their stored voice and provider. The server loads credentials from the environment.
+- TypeScript, the production build, and all 13 tests passed. A mocked Azure SDK check verified the two catalog voices, WAV previews, cancellation, timing through a four-scene storyboard, and compatibility with saved ElevenLabs settings.
+- Deployment setup and a live water-cycle export remain pending. See the [configuration guide](../README.md#configure-studio-narration-voices).
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |
 | 1 | Production MongoDB Atlas, verified | A disposable account and project survived a Render restart. A second account received 404 for the owner’s project. |
-| 2 | Private S3 and production rendering | Connect a private, versioned bucket. Configure Gemini and ElevenLabs on Render. From the public Studio, create and revise a storyboard, pick a voice, render a video, play and download the same verified MP4, and confirm it remains available after a restart. |
+| 2 | Private S3 and production rendering | Connect a private, versioned bucket. Configure Gemini and a narration provider on Render. From the public Studio, create and revise a storyboard, pick a voice, render a video, play and download the same verified MP4, and confirm it remains available after a restart. |
 | 3 | Live Instagram verification | Register the production HTTPS callback in Meta. Connect the tester account, publish one controlled Reel, and check the selected export, post caption, AI disclosure, sharing history, and reconnect behavior. |
 | 4 | Publishing schedules | Add schedule, reschedule, and cancel actions after the live Reel succeeds. Verify time-zone handling and that a worker restart cannot publish the same scheduled post twice. |
