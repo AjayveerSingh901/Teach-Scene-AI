@@ -3,8 +3,8 @@ import { LibraryIcon } from "./library-icons.js";
 import type { NarrationOptions, VoicePreset } from "./render-types.js";
 import { readApi } from "./studio-api.js";
 
-export function NarrationPicker({ value, onChange, disabled }: {
-  value: VoicePreset | null; onChange: (voice: VoicePreset | null) => void; disabled: boolean;
+export function NarrationPicker({ value, onChange, disabled, excludedVoice }: {
+  value: VoicePreset | null; onChange: (voice: VoicePreset | null) => void; disabled: boolean; excludedVoice?: VoicePreset;
 }) {
   const [options, setOptions] = useState<NarrationOptions>();
   const [catalogError, setCatalogError] = useState(false);
@@ -15,13 +15,15 @@ export function NarrationPicker({ value, onChange, disabled }: {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
     }).then(catalog => {
       if (controller.signal.aborted) return;
-      setOptions(catalog);
-      onChange(catalog.defaultVoice);
+      const voices = catalog.voices.filter(voice => voice.id !== excludedVoice);
+      const defaultVoice = voices.some(voice => voice.id === catalog.defaultVoice) ? catalog.defaultVoice : voices[0]?.id ?? null;
+      setOptions({ voices, defaultVoice });
+      onChange(defaultVoice);
     }).catch(() => {
       if (!controller.signal.aborted) setCatalogError(true);
     });
     return () => controller.abort();
-  }, [onChange, retry]);
+  }, [onChange, retry, excludedVoice]);
 
   const choice = options?.voices.find(item => item.id === value);
   return <div className="board-voice-picker">
@@ -32,7 +34,7 @@ export function NarrationPicker({ value, onChange, disabled }: {
         setCatalogError(false);
         setRetry(attempt => attempt + 1);
       }}>Retry</button>
-    </div> : options && options.voices.length === 0 ? <span role="status">Configure a speech provider to enable narration.</span>
+    </div> : options && options.voices.length === 0 ? <span role="status">{excludedVoice ? "No other narrators are available." : "Configure a speech provider to enable narration."}</span>
       : !options || !choice ? <span role="status">Loading voices…</span> : <div className="board-voice-picker-controls">
       <select id="narration-voice" value={choice.id} disabled={disabled} onChange={event => {
         const next = options.voices.find(item => item.id === event.currentTarget.value);

@@ -1,5 +1,6 @@
 import { isCustomVisualType, MODES, validateStoryboard } from "../prototype/timeline.mjs";
 import type { StoryboardContent } from "./storyboard-types.js";
+import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
 
 const circuitMotion: Record<string, string> = {
   open: "Highlight the gap in the switch. Leave the bulb dark.",
@@ -23,9 +24,10 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
       kind: "custom" as const,
       scenes: board.scenes.map((scene, index) => ({
         id: "scene_" + (index + 1), title: scene.title, narration: scene.narration,
-        visualType: scene.visual.type, labels: scene.visual.parameters.labels,
+        visualType: scene.visual.type, labels: bridgeVisualLabels(scene.visual.parameters),
         motion: scene.visual.parameters.description, brakingPhase: scene.visual.parameters.brakingPhase,
-        eclipsePhase: scene.visual.parameters.eclipsePhase,
+        eclipsePhase: scene.visual.parameters.eclipsePhase, paperBridgePhase: scene.visual.parameters.paperBridgePhase,
+        illustration: scene.visual.parameters.illustration,
         cue: scene.cues[0]?.phrase, cueAction: scene.cues[0]?.action,
       })),
     };
@@ -46,7 +48,7 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
     };
   });
   if (scenes.length !== MODES.length || scenes.some((scene, i) => !scene.supported || scene.mode !== MODES[i])) {
-    return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "This storyboard uses visuals that can’t be exported yet. Request a revision using diagram or process scenes." } };
+    return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "This storyboard uses visuals that can’t be exported yet. Request a revision to use animated illustrations." } };
   }
   const input = { title: board.title, scenes: scenes.map(({ id, mode, title, narration, cue }) => ({ id, mode, title, narration, cue })) };
   try {

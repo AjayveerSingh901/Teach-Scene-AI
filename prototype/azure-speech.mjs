@@ -1,6 +1,13 @@
 import {writeFile} from 'node:fs/promises';
 import {words} from './timeline.mjs';
 
+export class AzureSpeechError extends Error {
+  constructor(reason) {
+    super('Azure Speech synthesis failed (' + reason + ').');
+    this.reason = reason;
+  }
+}
+
 export function azureCredentials() {
   const speechKey = process.env.AZURE_SPEECH_KEY?.trim();
   const speechRegion = process.env.AZURE_SPEECH_REGION?.trim();
@@ -47,7 +54,7 @@ export async function synthesizeAzure(config, narration, signal) {
     if (result.reason !== sdk.ResultReason.SynthesizingAudioCompleted) {
       const details = sdk.CancellationDetails.fromResult(result);
       const reason = sdk.CancellationErrorCode[details.errorCode] ?? 'unknown';
-      throw new Error('Azure Speech synthesis failed (' + reason + ').');
+      throw new AzureSpeechError(reason);
     }
     if (!result.audioData.byteLength || !marks.length || marks.some(({startMs}) => !Number.isFinite(startMs))) {
       throw new Error('Azure Speech returned incomplete audio or word timing.');

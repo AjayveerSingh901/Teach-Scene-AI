@@ -8,7 +8,7 @@ import { atlasMedia } from "./atlas-media.js";
 import type { AtlasProjectHead } from "./atlas-workspace.js";
 import { studioSpeechConfig } from "../prototype/providers.mjs";
 import { narrationOptions, narrationSettings, type NarrationSettings } from "./narration-voices.js";
-import { renderInput, type RenderWorkerReport } from "./render-store.js";
+import { failedNarration, renderInput, replacementNarration, type RenderWorkerReport } from "./render-store.js";
 import { narrationLabel, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { atlasStoryboards } from "./atlas-storyboards.js";
@@ -166,10 +166,10 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     });
   }
 
-  async function updateAttempt(id: string, ownerId: string, key: string, attempt: number, action: "cancel" | "retry") {
+  async function updateAttempt(id: string, ownerId: string, key: string, attempt: number, action: "cancel" | "retry", voicePreset?: VoicePreset) {
     const existing = await get(id);
     if (!existing) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
-    return change(existing.projectId, ownerId, action, id, key, { attempt }, async (project, session) => {
+    return change(existing.projectId, ownerId, action, id, key, { attempt, voicePreset }, async (project, session) => {
       const job = await get(id, session);
       if (!job) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
       if (action === "cancel") {
@@ -188,7 +188,12 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         throw new StoryboardError("JOB_NOT_RETRYABLE", "This attempt can’t be retried. Open My Videos for the latest render.");
       }
       const result: RenderJob = { ...job, attempt: attempt + 1, status: "queued", stage: "queued", progressPercent: null, failure: null };
-      await jobs.updateOne({ _id: id }, { $set: { job: result } }, { session });
+      const update: { job: RenderJob; narration?: NarrationSettings | null } = { job: result };
+      if (voicePreset) {
+        update.narration = replacementNarration(job, voicePreset);
+        result.input = { ...job.input, voicePreset, voiceLabel: update.narration?.label ?? narrationLabel(voicePreset) };
+      }
+      await jobs.updateOne({ _id: id }, { $set: update }, { session });
       await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, displayStage: "queued" } }, { session });
       return result;
     });
@@ -271,8 +276,8 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         if (!info) {
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
             message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again.", retryable: false }
-            : report.narrationFailed ? { code: "NARRATION_FAILED",
-              message: "Couldn’t generate narration with " + narrationLabel(row.job.input.voicePreset, row.job.input.voiceLabel) + ". Check the narration provider’s access or quota and retry.", retryable: true } : failed;
+            : report.narrationFailed ? failedNarration(narrationLabel(row.job.input.voicePreset, row.job.input.voiceLabel), report.narrationIssue)
+            : failed;
           await finish(row, token, { failure });
           return;
         }

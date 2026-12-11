@@ -274,15 +274,13 @@ export function IdeaEditor({ projectUrl, initialProject }: {
     storyboard.review(id);
   }
   const stageShell = (content: ReactNode) => <VideoWorkspace title={saved.title}>{content}</VideoWorkspace>;
-  if (shareId !== null) return <VideoWorkspace title={saved.title} step="Share">
-    <ShareDashboard projectId={saved.id} title={saved.title} videoId={shareId}
-      latestVideoId={latestVideoId} instagramReturn={viewParams.get("instagram")} />
-  </VideoWorkspace>;
+  if (shareId !== null) return <ShareDashboard projectId={saved.id} title={saved.title} videoId={shareId}
+    latestVideoId={latestVideoId} instagramReturn={viewParams.get("instagram")} />;
 
   if (showRender && render.job && (render.active || renderFailed)) {
     const previousVideoId = sourceVideoId ?? latestVideoId;
     return stageShell(<RenderScreen title={saved.title} job={render.job} notice={render.notice} videoId={previousVideoId}
-      retrying={render.submitting} onRetry={() => void render.retry(trackNewExport)} onCancel={() => void render.cancel()}
+      retrying={render.submitting} onRetry={voice => void render.retry(trackNewExport, voice)} onCancel={() => void render.cancel()}
       canReviseStoryboard={Boolean(revisableStoryboardId)}
       onRevise={() => {
         setShowRender(false);

@@ -1,0 +1,161 @@
+export const illustrationStyles = /** @type {const} */ (['studio', 'daylight', 'blueprint']);
+export const illustrationShapes = /** @type {const} */ (['ellipse', 'rectangle', 'polygon', 'line']);
+export const illustrationColors = /** @type {const} */ (['white', 'ink', 'violet', 'blue', 'cyan', 'green', 'amber', 'orange', 'red', 'gray']);
+export const illustrationActions = /** @type {const} */ (['still', 'move', 'grow', 'turn', 'pulse', 'reveal']);
+export const illustrationFrame = {width: 914, height: 665, lineStroke: 6};
+export const illustrationMotionFrames = 180;
+
+/**
+ * @typedef {object} IllustrationObject
+ * @property {typeof illustrationShapes[number]} shape
+ * @property {typeof illustrationColors[number]} color
+ * @property {number} x
+ * @property {number} y
+ * @property {number} width
+ * @property {number} height
+ * @property {typeof illustrationActions[number]} action
+ * @property {number} [dx]
+ * @property {number} [dy]
+ * @property {number} [delay]
+ * @property {number[]} [points]
+ */
+/** @typedef {{style: typeof illustrationStyles[number], objects: IllustrationObject[]}} Illustration */
+
+const within = (value, minimum, maximum) => Number.isInteger(value) && value >= minimum && value <= maximum;
+
+/** @param {unknown} value @returns {value is Illustration} */
+export function isIllustration(value) {
+  if (!value || typeof value !== 'object') return false;
+  const {style, objects} = /** @type {Illustration} */ (value);
+  return illustrationStyles.includes(style) && Array.isArray(objects) &&
+    objects.length >= 2 && objects.length <= 14 && objects.every(isObject) &&
+    objects.some(object => object.action !== 'still');
+}
+
+/** @param {IllustrationObject} object */
+function isObject(object) {
+  if (!object || !illustrationShapes.includes(object.shape) || !illustrationColors.includes(object.color) ||
+      !illustrationActions.includes(object.action)) return false;
+  const {shape, action, x, y, width, height, dx = 0, dy = 0, delay = 0, points} = object;
+  if (!within(width, 2, 92) || !within(height, 2, 92) || !within(x, 0, 100) || !within(y, 0, 100) ||
+      !within(delay, 0, 70) || !within(dx, -100, 100) || !within(dy, -100, 100)) return false;
+  if (!fits(x, y, width, height)) return false;
+  if (action === 'move' && ((!dx && !dy) || !fits(x + dx, y + dy, width, height))) return false;
+  if (shape === 'polygon' || shape === 'line') {
+    const minimum = shape === 'polygon' ? 6 : 4;
+    return Array.isArray(points) && points.length >= minimum && points.length <= 32 &&
+      points.length % 2 === 0 && points.every(point => within(point, 0, 100));
+  }
+  return true;
+}
+
+function fits(x, y, width, height) {
+  return x - width / 2 >= 2 && x + width / 2 <= 98 &&
+    y - height / 2 >= 2 && y + height / 2 <= 98;
+}
+
+/** @param {IllustrationObject} object */
+function rotationScale(object) {
+  const {width, height, lineStroke} = illustrationFrame;
+  const halfWidth = object.width * width / 200;
+  const halfHeight = object.height * height / 200;
+  let radius = Math.hypot(halfWidth, halfHeight);
+  if (object.shape === 'ellipse') {
+    radius = Math.max(halfWidth, halfHeight);
+  } else if (object.points && (object.shape === 'polygon' || object.shape === 'line')) {
+    radius = 0;
+    for (let i = 0; i < object.points.length; i += 2) {
+      const x = (object.points[i] / 50 - 1) * halfWidth;
+      const y = (object.points[i + 1] / 50 - 1) * halfHeight;
+      radius = Math.max(radius, Math.hypot(x, y));
+    }
+    if (object.shape === 'line') radius += lineStroke / 2;
+  }
+  // A full turn sweeps this radius in every direction. Keep one scale for the entire shot.
+  const clearance = Math.min(
+    Math.min(object.x - 2, 98 - object.x) * width / 100,
+    Math.min(object.y - 2, 98 - object.y) * height / 100,
+  );
+  return Math.min(1, clearance / radius);
+}
+
+
+/** Fit generated geometry to the canvas before it can be approved. Saved plans are validated as written. */
+export function fitGeneratedIllustration(value) {
+  if (isIllustration(value)) return value;
+  if (!value || typeof value !== 'object') return null;
+  const plan = /** @type {Illustration} */ (value);
+  if (!Array.isArray(plan.objects) || plan.objects.length > 14) return null;
+  if (plan.objects.some(object => !object || !within(object.width, 2, 100) || !within(object.height, 2, 100) ||
+      !within(object.x, 0, 100) || !within(object.y, 0, 100) ||
+      !within(object.dx ?? 0, -100, 100) || !within(object.dy ?? 0, -100, 100))) return null;
+
+  const objects = plan.objects.map(object => ({...object}));
+  /** @type {Map<string | number, IllustrationObject[]>} */
+  const groups = new Map();
+  objects.forEach((object, index) => {
+    // Equal displacement and delay are the generated plan's convention for parts that move together.
+    const key = object.action === 'move' ? [object.dx ?? 0, object.dy ?? 0, object.delay ?? 0].join(',') : index;
+    const group = groups.get(key) ?? [];
+    group.push(object);
+    groups.set(key, group);
+  });
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      group[0].width = Math.min(92, group[0].width);
+      group[0].height = Math.min(92, group[0].height);
+    }
+    const horizontal = translationRange(group, 'x', 'width');
+    const vertical = translationRange(group, 'y', 'height');
+    if (horizontal.min > horizontal.max || vertical.min > vertical.max) return null;
+    const startX = clampToRange(0, horizontal);
+    const startY = clampToRange(0, vertical);
+    const endX = clampToRange(group[0].dx ?? 0, horizontal);
+    const endY = clampToRange(group[0].dy ?? 0, vertical);
+    for (const object of group) {
+      object.x += startX;
+      object.y += startY;
+      if (object.action === 'move') {
+        object.dx = endX - startX;
+        object.dy = endY - startY;
+      }
+    }
+  }
+  const fitted = {...plan, objects};
+  return isIllustration(fitted) ? fitted : null;
+}
+
+/** @param {IllustrationObject[]} group @param {'x' | 'y'} axis @param {'width' | 'height'} size */
+function translationRange(group, axis, size) {
+  let min = -Infinity;
+  let max = Infinity;
+  for (const object of group) {
+    const margin = 2 + Math.ceil(object[size] / 2);
+    min = Math.max(min, margin - object[axis]);
+    max = Math.min(max, 100 - margin - object[axis]);
+  }
+  return {min, max};
+}
+
+function clampToRange(value, {min, max}) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/** @param {IllustrationObject} object */
+export function illustrationPose(object, elapsed, availableFrames) {
+  const window = Math.max(1, Math.min(illustrationMotionFrames, availableFrames));
+  const time = Math.max(0, Math.min(1, elapsed / window));
+  const progress = Math.max(0, Math.min(1, (time - (object.delay ?? 0) / 100) / .28));
+  const eased = progress * progress * (3 - 2 * progress);
+  let scale = 1;
+  if (object.action === 'turn') scale = rotationScale(object);
+  if (object.action === 'grow') scale = .15 + .85 * eased;
+  if (object.action === 'pulse') scale = 1 - .22 * Math.sin(progress * Math.PI);
+  return {
+    x: object.x + (object.action === 'move' ? (object.dx ?? 0) * eased : 0),
+    y: object.y + (object.action === 'move' ? (object.dy ?? 0) * eased : 0),
+    scale,
+    angle: object.action === 'turn' ? 360 * eased : 0,
+    opacity: object.action === 'reveal' ? eased : 1,
+  };
+}

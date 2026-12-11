@@ -1,3 +1,4 @@
+import {fitGeneratedIllustration, illustrationFrame, illustrationPose, isIllustration} from './illustrated-motion.mjs';
 import {eclipseFrame} from './eclipse-motion.mjs';
 import {brakingFrame, brakingLanes} from './braking-motion.mjs';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import test from 'node:test';
 import {original, reviseSample} from './fixtures.mjs';
 import {applyCaptionEdits, captionPatches, captionSegments} from './caption-edit.mjs';
 import {approvedMotion, highlightTargets} from './approved-motion.mjs';
-import {buildTimeline, FPS, validateStoryboard, words} from './timeline.mjs';
+import {buildTimeline, estimateMotionFrames, FPS, validateStoryboard, words} from './timeline.mjs';
 
 function sceneAudio(storyboard, firstDuration = 17_000) {
   return storyboard.scenes.map((scene, index) => ({
@@ -224,4 +225,119 @@ test('the approved eclipse phases and spoken cue reach the export timeline', () 
   }
   delete storyboard.scenes[0].eclipsePhase;
   assert.throws(() => buildTimeline(storyboard, sceneAudio(storyboard)), /invalid visual or narration data/);
+});
+
+test('paper-bridge timelines retain explicit bridge phases and generic scenes', () => {
+  const narration = 'Now add a coin and watch how the paper supports the load between the two books.';
+  const storyboard = {title: 'Build a paper bridge', kind: 'custom', scenes: [
+    {id: 'scene_1', title: 'Materials', narration, visualType: 'diagram', motion: 'Hold still', labels: ['Paper', 'Books', 'Coins']},
+    {id: 'scene_2', title: 'Test the load', narration, visualType: 'paper-bridge', paperBridgePhase: 'flat', cue: 'add a coin'},
+    {id: 'scene_3', title: 'Fold the paper', narration, visualType: 'paper-bridge', paperBridgePhase: 'fold', cue: 'add a coin'},
+    {id: 'scene_4', title: 'Compare the results', narration, visualType: 'paper-bridge', paperBridgePhase: 'compare', cue: 'add a coin'},
+  ]};
+  const [materials, flat, fold, compare] = buildTimeline(storyboard, sceneAudio(storyboard)).scenes;
+  assert.equal(materials.visualType, 'diagram');
+  assert.equal(materials.motion, 'Hold still');
+  assert.deepEqual(materials.labels, ['Paper', 'Books', 'Coins']);
+  assert.equal(flat.paperBridgePhase, 'flat');
+  assert.equal(fold.paperBridgePhase, 'fold');
+  assert.equal(compare.paperBridgePhase, 'compare');
+  assert.ok(flat.captions.some(caption => caption.startFrame <= flat.cueFrame && flat.cueFrame < caption.endFrame));
+  delete storyboard.scenes[1].paperBridgePhase;
+  assert.throws(() => buildTimeline(storyboard, sceneAudio(storyboard)), /invalid visual or narration data/);
+});
+
+test('generated illustrations keep their object geometry and animate from the spoken cue', () => {
+  const scanner = {shape: 'rectangle', color: 'blue', x: 75, y: 50, width: 24, height: 42, action: 'still'};
+  const parcel = {shape: 'polygon', color: 'amber', x: 24, y: 58, width: 20, height: 18, action: 'move',
+    dx: 38, points: [0, 25, 50, 0, 100, 25, 100, 80, 50, 100, 0, 80]};
+  const illustration = {style: 'blueprint', objects: [scanner, parcel]};
+  const storyboard = {
+    title: 'A parcel scanner', kind: 'custom',
+    scenes: original.scenes.slice(0, 4).map(({title, narration, cue}, index) => ({
+      id: 'scene_' + (index + 1), title, narration, cue, visualType: 'illustrated', illustration,
+    })),
+  };
+  const scene = buildTimeline(storyboard, sceneAudio(storyboard)).scenes[0];
+  assert.deepEqual(scene.illustration, illustration);
+  assert.ok(scene.captions.some(caption => caption.startFrame <= scene.cueFrame && scene.cueFrame < caption.endFrame));
+  assert.equal(illustrationPose(parcel, -1, 180).x, 24);
+  assert.equal(illustrationPose(parcel, 180, 180).x, 62);
+  assert.equal(illustrationPose(scanner, 180, 180).x, 75);
+  const fitted = fitGeneratedIllustration({...illustration, objects: [scanner, {...parcel, x: 12, dx: 82}]});
+  assert.equal(fitted.objects[1].x, 12);
+  assert.equal(fitted.objects[1].dx, 76);
+  assert.equal(illustrationPose(fitted.objects[1], 180, 180).x, 88);
+
+
+  for (const invalid of [
+    {...illustration, objects: [scanner, {...parcel, dx: 85}]},
+    {...illustration, objects: [scanner, {...parcel, points: [0, 10, 20, 30, 40, 50, 60]}]},
+    {...illustration, objects: [scanner, {...parcel, action: 'still'}]},
+    {...illustration, objects: [scanner, {...parcel, shape: '<svg>'}]},
+  ]) {
+    assert.throws(() => validateStoryboard({...storyboard, scenes: [{...storyboard.scenes[0], illustration: invalid},
+      ...storyboard.scenes.slice(1)]}), /invalid visual/);
+  }
+});
+
+test('fitting a shared move preserves the offsets between connected parts', () => {
+  const car = {shape: 'rectangle', color: 'blue', action: 'move', x: 50, y: 45, width: 30, height: 40, dy: -35};
+  const window = {...car, color: 'cyan', y: 43, width: 10, height: 10, delay: 0};
+  const counterweight = {...window, x: 80, y: 65, delay: 25};
+  const fitted = fitGeneratedIllustration({style: 'studio', objects: [car, window, counterweight]});
+  assert.ok(isIllustration(fitted));
+  assert.deepEqual(fitted.objects.map(object => object.dy), [-23, -23, -35]);
+  for (const frame of [0, 7, 20, 28]) {
+    const [body, glass] = fitted.objects.map(object => illustrationPose(object, frame, 100));
+    assert.ok(Math.abs(glass.y - body.y + 2) < 1e-9);
+  }
+
+  const fromEdge = fitGeneratedIllustration({style: 'studio', objects: [
+    {...car, y: 15, dy: 50}, {...window, y: 13, dy: 50},
+  ]});
+  assert.ok(isIllustration(fromEdge));
+  assert.deepEqual(fromEdge.objects.map(object => [object.y, object.dy]), [[22, 43], [20, 43]]);
+});
+
+test('motion preview timing leaves only the estimated frames after the spoken cue', () => {
+  const narration = 'Watch the glass cabin after the guide says rise.';
+  const durationMs = words(narration).length * 400;
+  assert.equal(estimateMotionFrames(narration, undefined, durationMs, false), 107);
+  assert.equal(estimateMotionFrames(narration, 'cabin', durationMs, false), 71);
+  const late = estimateMotionFrames(narration, 'rise', durationMs, false);
+  assert.equal(late, 11);
+  assert.ok(late < FPS);
+  assert.equal(estimateMotionFrames(narration, 'rise', durationMs, true), 18);
+  assert.equal(estimateMotionFrames(narration, 'rise', 10, false), 0);
+});
+
+test('a full turn fits wide and off-center saved illustrations inside the frame', () => {
+  const {width, height, lineStroke} = illustrationFrame;
+  const wide = {shape: 'rectangle', color: 'amber', action: 'turn', x: 50, y: 50, width: 92, height: 20};
+  const line = {...wide, shape: 'line', x: 12, y: 20, width: 20, height: 28, points: [0, 0, 100, 100]};
+  const illustration = {style: 'studio', objects: [wide, line]};
+  assert.ok(isIllustration(illustration));
+  for (const [object, vertices, stroke] of [
+    [wide, [[0, 0], [0, 100], [100, 0], [100, 100]], 0],
+    [line, [[0, 0], [100, 100]], lineStroke / 2],
+  ]) {
+    const originalScale = illustrationPose(object, 0, 100).scale;
+    assert.ok(originalScale > 0 && originalScale < 1);
+    for (let frame = 0; frame <= 28; frame++) {
+      const {x, y, angle, scale} = illustrationPose(object, frame, 100);
+      assert.equal(scale, originalScale);
+      const radians = angle * Math.PI / 180;
+      for (const [pointX, pointY] of vertices) {
+        const dx = (pointX / 100 - .5) * object.width * width / 100;
+        const dy = (pointY / 100 - .5) * object.height * height / 100;
+        const px = x * width / 100 + scale * (dx * Math.cos(radians) - dy * Math.sin(radians));
+        const py = y * height / 100 + scale * (dx * Math.sin(radians) + dy * Math.cos(radians));
+        assert.ok(px >= stroke * scale && px <= width - stroke * scale);
+        assert.ok(py >= stroke * scale && py <= height - stroke * scale);
+      }
+    }
+    assert.equal(illustrationPose(object, 28, 100).angle, 360);
+  }
+  assert.equal(illustrationPose({...wide, width: 20}, 7, 100).scale, 1);
 });

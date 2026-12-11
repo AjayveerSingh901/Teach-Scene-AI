@@ -672,6 +672,126 @@ The account screens run locally and on the public deployment. Durable storage fo
 - TypeScript, the production build, and all 13 tests passed. A mocked Azure SDK check verified the two catalog voices, WAV previews, cancellation, timing through a four-scene storyboard, and compatibility with saved ElevenLabs settings.
 - Deployment setup and a live water-cycle export remain pending. See the [configuration guide](../README.md#configure-studio-narration-voices).
 
+### Studio header spacing
+
+- Increased the desktop gap between My Videos, Templates, and Settings to 32 px. On narrow screens, the gap scales between 18 px and 24 px. The build passed and the compiled stylesheet contains both spacing rules.
+
+- Added small outline icons to the Templates and Settings header links, matching My Videos. The header links can wrap on narrow screens. TypeScript and the build passed.
+
+### Homepage FAQ
+
+- Updated the answers for topic entry, storyboard revisions, voice selection, templates and MP4 export. The FAQ now uses native accordion cards with one expanded answer at a time. The build passed, and the generated HTML and CSS contained the accordion group, initial expanded item and keyboard focus styling.
+
+### Narration recovery
+
+- Failed narration attempts offer **Change narrator** and **Retry with this voice**. The retry keeps the approved storyboard and uses the newly selected voice. The original **Retry render** action keeps the saved voice.
+- Narration failures show quota, credentials, voice availability, rate limit, or access guidance when the provider supplies a recognized error. The error screen uses Studio messages.
+- TypeScript, the build, and all 13 tests passed. An isolated local SQLite project returned a simulated quota failure, then accepted a Windows narrator retry for the same job and storyboard. Repeated requests replayed safely and stale attempts were rejected. All four motion cues aligned with their captions in the Windows render timeline. The retry completed a verified 84.5-second MP4, and a byte-range request returned the video.
+
+### Share screen redesign
+
+- Applied the [Stitch Share design](https://stitch.withgoogle.com/projects/2018989880669039532?screen=dede43f9e16a402a9d6acda3cfb17c84) with a larger vertical preview, separate export details, a revised caption composer, and a header action to return to the selected video. The Studio uses its existing navigation and typography.
+- TypeScript, the build, and all 13 tests passed. A local Chromium check verified the export preview, caption saving, the unsaved-changes confirmation, and return navigation. The layout stacked without horizontal overflow at 390 and 320 pixels. Live Instagram publishing was outside this check.
+
+### Idea planning chatbot redesign
+
+- Applied the [Stitch planning panel](https://stitch.withgoogle.com/projects/2018989880669039532?screen=a7567d4acb4f4f16b3d5b5041efc5964) with segmented tabs, a rounded composer, and editable quick prompts for a hook, analogy, or pacing.
+- TypeScript, the build, and all 13 tests passed. Local Chrome verification covered prompt autofill, keyboard tab navigation, draft retention, and layout at desktop, 390 px, and 320 px. Live AI replies and microphone permissions were outside this check.
+
+- Enlarged the planning message field to use the available vertical space, with a smaller increase on phones. The build passed. Local Chrome measured 260 px and 198 px at desktop sizes and 136 px at 390 px and 320 px widths.
+
+### Simplified Studio navigation
+
+- My Videos is the main Studio navigation link. Template selection is available through **Use a format** on the Idea page. Templates and Settings are hidden from the header and Account menu, and their direct URLs still work.
+- TypeScript, the build, and local Chrome checks passed. Chrome verified My Videos, Sign out, the Idea format picker, the 320 px layout, and both bookmarked routes.
+
+### Paper bridge motion graphics
+
+- Added a dedicated paper bridge illustration for matching topics. The original storyboard now renders book supports, the sheet folding into a zigzag, coins loading the bridge, and a side-by-side comparison. The animation uses the saved narration cues. Topics without a dedicated illustration still use the existing storyboard graphics.
+
+- TypeScript, the production build, and all 13 tests passed. Re-rendered the reported Paper Bridge Challenge locally with its original audio, captions, and timeline. The verified 93.909-second MP4 is 1080 x 1920 at 30 fps with H.264 video and AAC audio. Inspected six decoded frames before and after the three motion cues. Production deployment was outside this check.
+
+### Paper-bridge exports and planning prompts
+
+- A paper-bridge animation now requires an explicit visual type and phase in the approved storyboard. Diagram and process scenes keep their labels and planned motion on paper-bridge projects. Existing storyboards can be revised to select the bridge animation, then rendered again.
+- Quick prompts fill an empty planning field immediately and ask before replacing an unsent message. Cancelling preserves the draft.
+- TypeScript, the production build, and all 14 tests passed. Simulated Gemini and component checks covered bridge generation, phase preservation during revision, renderer selection, and both outcomes of the prompt confirmation. Live Gemini selection and a newly encoded MP4 were outside these checks.
+
+### Paper-bridge loads and format reuse FAQ
+
+- Paper-bridge illustrations now animate load arrows with the saved cue. The storyboard prompt directs scenes with exact coin counts, measured results, or differing loads to labeled diagrams or processes. Existing MP4s need a new render to show the arrows.
+- The homepage FAQ now states that format reuse is available in local Studio.
+- Static React rendering verified the load indicators before and after the cue, and focused checks verified the storyboard prompt and FAQ copy. TypeScript, the production build, and all 15 tests passed. Live storyboard generation and MP4 re-encoding were outside this check.
+
+### Bridge measurement labels and illustration rotation
+
+- Storyboard generation accepts labeled diagrams and processes for exact paper-bridge counts and measurements. Visual repair keeps scenes that already have usable labels, and the export input retains those labels.
+- The export renderer uses a constant scale for each rotating object so its full turn fits inside the illustration frame. Saved illustrations use the same fit when rendered again.
+- TypeScript, the production build, and all 16 tests passed. A mocked Gemini check verified exact coin counts through storyboard generation and export input. A regression test checked a wide rectangle and an offset stroked line throughout full rotations. Live Gemini and MP4 encoding were outside these checks.
+
+### Topic-driven animated illustrations
+
+- New storyboards generate topic-specific animated objects by default. Gemini plans the lesson and draws its scenes in separate steps. Remotion starts each movement on a narration cue. The optional explanation can request a daylight, blueprint, or studio look.
+
+- Live Gemini generated distinct elevator and camera illustrations. Remotion preview frames showed changes in the graphics around their cues with simulated narration timing. Some live requests still exceeded the narration limits. Full voiced MP4 encoding and deployment were outside this check.
+
+- TypeScript, the production build, and all 16 tests passed.
+
+### Measurement label repair and connected motion
+
+- New storyboard diagrams and processes with missing or invalid labels get a label-only repair based on the narration. Their visual type, motion, and cue are preserved. If suitable labels are still missing after repair, generation returns a retryable error.
+- Generated shapes with matching movement and delay share a frame fit. Their relative positions stay fixed at the start and throughout the move.
+- TypeScript, the production build, and all 17 tests passed. Mocked Gemini checks covered repair through export input and rejection of unusable labels. The motion regression test covered a shared move with an out-of-frame destination and one with an out-of-frame starting position. Live Gemini and MP4 encoding were outside these checks.
+
+### Bridge measurement validation and motion preview
+
+- Storyboard generation checks that bridge diagram and process labels preserve the narrated counts and measurement units it recognizes. Spoken numbers and common unit abbreviations match their numeric equivalents. Missing, changed, or added recognized measurements trigger label repair or a retryable generation error.
+- Illustrated scenes show a playable, scrubbable motion preview in storyboard review. The preview draws the saved scene with the same SVG and movement functions as the export. Preview timing starts at the motion cue and runs without narration.
+- TypeScript, the production build, and all 19 tests passed. Mocked Gemini checks verified that counts and units reach the export input and that missing counts and changed units are rejected. A local headless Chrome check verified playback and scrubbing before approval, including a scene where the graphic moved down while its description said it moved up. Live Gemini and full MP4 encoding were outside these checks.
+
+### Bridge measurement assignments and late-motion cues
+
+- Bridge label validation keeps recognized measurements attached to the bridge named in the narration. It compares both endpoints and their units for supported range forms, including spoken “between” and “from” phrases and dash-separated labels. Swapped bridge loads and ranges reduced to one value fail validation.
+- The illustrated-scene preview uses the estimated narration time remaining after the cue. Review flags scenes with less than one second of estimated motion time. The estimate uses the cue’s word position. The export uses actual speech alignment.
+- TypeScript, the production build, and all 22 tests passed. Mocked Gemini checks covered correct, swapped, and incomplete measurement labels through storyboard generation and export input. Headless Chrome verified the late-cue warning, playback, and scrubbing on the approval screen. Live Gemini and newly encoded MP4s were outside these checks.
+
+### Revised bridge labels and omitted units
+
+- Revising the narration or labels of a bridge diagram or process now revalidates the measurements and repairs stale labels before export. A revision with labels that still conflict after repair returns a retryable error.
+- Within a comparison, a bridge count or range with an omitted unit can borrow the stated unit from another named bridge when the unit is unambiguous. Each value remains attached to the bridge it describes.
+- TypeScript, the production build, and all 23 tests passed. Mocked Gemini checks covered inherited label repair, rejection of incorrect label-only revisions, and an unrelated edit that needed no repair. Live Gemini and newly encoded MP4s were outside these checks.
+
+### Numbered bridges and matching measurement clauses
+
+- Bridge labels use the same identity for spoken and written numbers, including compound names such as Bridge Twenty-Three and Bridge 23. A hyphenated spoken number is treated as one value.
+- Omitted units are inferred from matching, recognized measurement clauses. A load comparison keeps its coin count when the same narration also describes a bend in centimeters. Figure, diagram, and similar reference numbers are excluded from inference.
+- TypeScript, the production build, and all 26 tests passed. Mocked Gemini checks confirmed the correct labels reached the export input and that swapped bridge loads, missing counts, and invented figure loads were rejected. Live Gemini and newly encoded MP4s were outside these checks.
+
+### Ordered bridge comparisons and signed measurements
+
+- Bridge validation pairs recognized bridge names with values in the stated order for “respectively” comparisons. A common unit can be shared across the matched list when the unit is unambiguous.
+- A dash after a numbered bridge label separates the identifier from its count. Written and spoken signs are retained in individual measurements and range bounds.
+- TypeScript, the production build, and all 29 tests passed. Mocked Gemini checks verified ordered values, dash-separated labels, and signed deflections in the export input and rejected mismatched repairs. Live Gemini and MP4 encoding were outside these checks.
+
+### Structured bridge measurements
+
+- New and revised bridge measurement scenes store bridge IDs, signed values or ranges, and units in `visual.parameters.bridgeMeasurements`. Storyboard review and export derive labels from those records. Generation and revision repair the records directly when recognized narration disagrees or records are missing.
+- The narration check recognizes shared numbered names in ordered comparisons, including “Bridges One and Two.” Legacy label validation handles spaced dashes after unnumbered bridge names while retaining attached minus signs.
+- Earlier saved storyboards continue to render their saved labels. A revision that changes a recognized measurement can promote the scene to structured data. Qualitative bridge demonstrations keep their existing animation.
+- TypeScript, the production build, and all 33 tests passed. Mocked Gemini checks covered generation, measurement repair, a signed range, revision, JSON round-tripping, and legacy export input. Headless Chrome verified that review displays labels from structured facts. Narration is still authored prose, and its automatic consistency check covers recognized wording. Live Gemini and full MP4 encoding were outside these checks.
+
+### Bridge measurement kinds and narration edits
+
+- Bridge scene revisions revalidate recognized measurements against the edited narration. When the narration changes and contains no recognized measurement, the revision clears the old measurement records and their labels.
+- New or revised measurement records use a kind such as load, span, or deflection. Review and export generate distinct labels for different kinds. Earlier saved versions without kinds retain their display until revised.
+- Exact narrated loads can use the unnamed bridge ID and render with a derived label. Qualitative demonstrations with book supports alone keep the bridge animation.
+- TypeScript, the production build, and all 35 tests passed. Mocked Gemini checks verified clearing, repair, kind validation, and unnamed loads through export input. Headless Chrome verified distinct span and deflection labels in review. Live Gemini and MP4 encoding were outside these checks.
+
+### 11 December 2026 release handoff
+
+- This release includes topic-driven animated illustrations, narration-synced motion, storyboard previews, structured bridge measurements, and the Studio improvements documented above.
+- TypeScript, the production build, and all 35 tests passed before the GitHub push. The deployed browser flow and a full narrated MP4 for a newly generated topic are pending verification.
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |

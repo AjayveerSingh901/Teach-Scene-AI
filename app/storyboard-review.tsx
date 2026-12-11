@@ -7,6 +7,10 @@ import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import { checkStoryboardRender } from "./storyboard-render.js";
 import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
+import { IllustratedGraphic } from "../prototype/illustrated-video.jsx";
+import { illustrationMotionFrames, isIllustration, type Illustration } from "../prototype/illustrated-motion.mjs";
+import { estimateMotionFrames, FPS } from "../prototype/timeline.mjs";
+import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
 
 export function useStoryboard(projectUrl: string, project: Project, resumeStoryboardId?: string) {
   const [job, setJob] = useState(() => project.recentJobs[0] ?? null);
@@ -141,10 +145,55 @@ function ReviewHistory({ board, currentId, earlierIds, revising, onReview }: {
   </details>;
 }
 
-function StoryboardScene({ scene, index, updating, changed }: {
-  scene: Storyboard["scenes"][number]; index: number; updating: boolean; changed: boolean;
+function IllustrationPreview({ illustration, title, availableFrames }: {
+  illustration: Illustration; title: string; availableFrames: number;
 }) {
-  const flagged = scene.reviewFlags.length > 0;
+  const [frame, setFrame] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const previewFrames = Math.min(illustrationMotionFrames, availableFrames);
+
+  useEffect(() => {
+    if (!playing) return;
+    const start = performance.now();
+    let request = requestAnimationFrame(advance);
+    function advance(now: number) {
+      const next = Math.min(previewFrames, Math.floor(Math.max(0, now - start) * FPS / 1000));
+      setFrame(next);
+      if (next < previewFrames) request = requestAnimationFrame(advance);
+      else setPlaying(false);
+    }
+    return () => cancelAnimationFrame(request);
+  }, [playing, previewFrames]);
+
+  return <section className="board-motion-preview" aria-label={`Motion preview for ${title}`}>
+    <h3>Motion preview</h3>
+    <div className="board-motion-graphic">
+      <IllustratedGraphic illustration={illustration} elapsedFrames={frame} availableFrames={availableFrames} />
+    </div>
+    <div className="board-motion-controls">
+      <button type="button" className="button" disabled={!previewFrames} onClick={() => {
+        if (!playing) setFrame(0);
+        setPlaying(!playing);
+      }}>{playing ? "Stop motion" : frame ? "Replay motion" : "Play motion"}</button>
+      <input type="range" min={0} max={previewFrames} value={frame} disabled={!previewFrames}
+        aria-label={`Motion position for ${title}`} onChange={event => {
+          setPlaying(false);
+          setFrame(event.currentTarget.valueAsNumber);
+        }} />
+    </div>
+  </section>;
+}
+
+function StoryboardScene({ scene, index, updating, changed, hasNextScene }: {
+  scene: Storyboard["scenes"][number]; index: number; updating: boolean; changed: boolean; hasNextScene: boolean;
+}) {
+  const { illustration } = scene.visual.parameters;
+  const labels = bridgeVisualLabels(scene.visual.parameters);
+  const previewIllustration = scene.visual.type === "illustrated" && isIllustration(illustration) ? illustration : undefined;
+  const availableFrames = previewIllustration ?
+    estimateMotionFrames(scene.narration, scene.cues[0]?.phrase, scene.estimatedDurationMs, hasNextScene) : 0;
+  const lateCue = Boolean(previewIllustration && scene.cues.length && availableFrames < FPS);
+  const flagged = scene.reviewFlags.length > 0 || lateCue;
   return <article className="board-scene" id={`storyboard-scene-${index + 1}`} tabIndex={-1}
     data-updating={updating || undefined} data-flagged={flagged || undefined}>
     <div className="board-scene-heading">
@@ -162,12 +211,17 @@ function StoryboardScene({ scene, index, updating, changed }: {
     {scene.reviewFlags.map(flag => <p key={flag.code} className="board-review-flag">
       <LibraryIcon name="attention" /><span><strong>Review flag</strong> {flag.message}</span>
     </p>)}
+    {lateCue && <p className="board-review-flag">
+      <LibraryIcon name="attention" /><span><strong>Review flag</strong> Less than a second is estimated after the motion cue. Move the cue earlier so the motion has time to play clearly.</span>
+    </p>}
     <div className="board-narration"><h3>Narration</h3><p>{scene.narration}</p></div>
     <div className="board-motion"><h3>Planned motion</h3><p>{scene.visual.parameters.description}</p></div>
-    {(Boolean(scene.visual.parameters.labels?.length) || scene.cues.length > 0) && <div className="board-scene-details">
-      {Boolean(scene.visual.parameters.labels?.length) && <div>
+    {previewIllustration &&
+      <IllustrationPreview illustration={previewIllustration} title={scene.title} availableFrames={availableFrames} />}
+    {(Boolean(labels?.length) || scene.cues.length > 0) && <div className="board-scene-details">
+      {Boolean(labels?.length) && <div>
         <h3>Visual labels</h3>
-        <ul>{scene.visual.parameters.labels?.map((label, i) => <li className="board-chip" key={i}>{label}</li>)}</ul>
+        <ul>{labels?.map((label, i) => <li className="board-chip" key={i}>{label}</li>)}</ul>
       </div>}
       {scene.cues.length > 0 && <div className="board-cues">
         <h3>Motion cues</h3>
@@ -274,7 +328,8 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
           {notice && <p className="notice" role="alert">{notice}</p>}
           {renderProgress && <div className="board-render-progress">{renderProgress}</div>}
           <section className="board-scenes" aria-label="Storyboard scenes">
-            {board.scenes.map((scene, index) => <StoryboardScene key={scene.id} scene={scene} index={index}
+            {board.scenes.map((scene, index) => <StoryboardScene key={`${board.id}:${scene.id}`} scene={scene} index={index}
+              hasNextScene={index < board.scenes.length - 1}
               updating={Boolean(revision && (!target || target === scene.id))}
               changed={board.changedSceneIds.includes(scene.id)} />)}
           </section>

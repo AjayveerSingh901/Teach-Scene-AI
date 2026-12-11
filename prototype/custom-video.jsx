@@ -1,5 +1,7 @@
 import {EclipseGraphic} from "./eclipse-video.jsx";
 import {BrakingGraphic} from "./braking-video.jsx";
+import {PaperBridgeGraphic} from "./paper-bridge-video.jsx";
+import {IllustratedGraphic} from './illustrated-video.jsx';
 import React from 'react';
 import {CaptionCard} from './caption-video.jsx';
 import {AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame} from 'remotion';
@@ -79,6 +81,10 @@ function TeachingGraphic({timeline, scene, index, elapsed, waterStage, motion, l
   if (scene.visualType === "braking-distance") return <BrakingGraphic phase={scene.brakingPhase}
     elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
   if (scene.visualType === "solar-eclipse") return <EclipseGraphic phase={scene.eclipsePhase}
+    elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
+  if (scene.visualType === 'illustrated') return <IllustratedGraphic illustration={scene.illustration}
+    elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
+  if (scene.visualType === 'paper-bridge') return <PaperBridgeGraphic phase={scene.paperBridgePhase}
     elapsedFrames={elapsed} availableFrames={scene.endFrame - scene.cueFrame - 1} />;
   if (waterStage >= 0) return <WaterCycle stage={waterStage} elapsed={elapsed} motion={motion} />;
   if (scene.labels) return (

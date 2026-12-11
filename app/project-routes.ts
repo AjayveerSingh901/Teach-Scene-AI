@@ -148,7 +148,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
 
     try {
       if (url.pathname === "/api/v1/narration-voices" && read) {
-        return write(200, JSON.stringify(narrationOptions("planning" in store || process.platform === "win32")));
+        return write(200, JSON.stringify(narrationOptions(process.platform === "win32")));
       }
       const voicePreview = /^\/api\/v1\/narration-voices\/([^/]+)\/preview$/.exec(url.pathname);
       if (voicePreview && request.method === "GET") {
@@ -269,13 +269,14 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
             throw new RequestError(404, "JOB_NOT_FOUND", "This render could not be found.");
           }
           const body = await readJson(request);
-          if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.expectedAttempt !== "number" ||
-              !Number.isSafeInteger(body.expectedAttempt) || body.expectedAttempt < 1) {
-            throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the render attempt number.");
+          if (!isRecord(body) || Object.keys(body).some(field => field !== "expectedAttempt" && (field !== "voicePreset" || action !== "retry")) ||
+              typeof body.expectedAttempt !== "number" || !Number.isSafeInteger(body.expectedAttempt) || body.expectedAttempt < 1 ||
+              (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset))) {
+            throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the render attempt number and an available voice when changing narrators.");
           }
           const result = "planning" in store
-            ? action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key) : store.renders.retry(jobId, body.expectedAttempt, key)
-            : await store.renders.updateAttempt(jobId, accountId, key, body.expectedAttempt, action === "cancel" ? "cancel" : "retry");
+            ? action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key) : store.renders.retry(jobId, body.expectedAttempt, key, body.voicePreset)
+            : await store.renders.updateAttempt(jobId, accountId, key, body.expectedAttempt, action === "cancel" ? "cancel" : "retry", body.voicePreset);
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }

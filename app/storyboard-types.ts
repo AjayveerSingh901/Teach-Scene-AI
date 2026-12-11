@@ -1,7 +1,11 @@
 import type { BRAKING_PHASES } from "../prototype/braking-motion.mjs";
 import type { ECLIPSE_PHASES } from "../prototype/eclipse-motion.mjs";
+import type { PAPER_BRIDGE_PHASES } from "../prototype/paper-bridge-motion.mjs";
 
-export const visualTypes = ["circuit", "diagram", "process", "comparison", "chart", "callout", "braking-distance", "solar-eclipse"] as const;
+import type { Illustration } from "../prototype/illustrated-motion.mjs";
+import type { BridgeMeasurement } from "./bridge-measurement-data.mjs";
+
+export const visualTypes = ["circuit", "diagram", "process", "comparison", "chart", "callout", "braking-distance", "solar-eclipse", "paper-bridge", "illustrated"] as const;
 export type VisualType = typeof visualTypes[number];
 export type ReviewFlag = { code: string; message: string; blocking: boolean };
 export type Scene = {
@@ -12,8 +16,11 @@ export type Scene = {
       description: string;
       mode?: string;
       labels?: string[];
+      bridgeMeasurements?: BridgeMeasurement[];
       brakingPhase?: keyof typeof BRAKING_PHASES;
       eclipsePhase?: keyof typeof ECLIPSE_PHASES;
+      illustration?: Illustration;
+      paperBridgePhase?: keyof typeof PAPER_BRIDGE_PHASES;
     };
   };
   cues: { id: string; phrase: string; action: string }[];

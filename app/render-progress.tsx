@@ -1,5 +1,6 @@
 import { videoScreenHref } from "./video-links.js";
 import { useEffect, useRef, useState } from "react";
+import { NarrationPicker } from "./narration-picker.js";
 import { LibraryIcon } from "./library-icons.js";
 import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import type { Project } from "./project-types.js";
@@ -90,9 +91,9 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
       if (!active || !job) return;
       return submit("/api/v1/jobs/" + job.id + "/cancel", JSON.stringify({ expectedAttempt: job.attempt }), undefined, true);
     },
-    retry: (onAccepted?: (job: RenderJob) => void) => {
+    retry: (onAccepted?: (job: RenderJob) => void, voicePreset?: VoicePreset) => {
       if (job?.status !== "failed" || !job.failure?.retryable) return;
-      return submit("/api/v1/jobs/" + job.id + "/retry", JSON.stringify({ expectedAttempt: job.attempt }), onAccepted);
+      return submit("/api/v1/jobs/" + job.id + "/retry", JSON.stringify({ expectedAttempt: job.attempt, voicePreset }), onAccepted);
     },
   };
 }
@@ -147,9 +148,23 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
   );
 }
 
+function ChangeNarrator({ currentVoice, retrying, onRetry }: {
+  currentVoice: VoicePreset; retrying: boolean; onRetry: (voice: VoicePreset) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [voice, setVoice] = useState<VoicePreset | null>(null);
+  if (!open) return <button className="button" type="button" disabled={retrying} onClick={() => setOpen(true)}>Change narrator</button>;
+  return <>
+    <NarrationPicker value={voice} onChange={setVoice} disabled={retrying} excludedVoice={currentVoice} />
+    <button className="button" type="button" disabled={!voice || retrying} onClick={() => { if (voice) onRetry(voice); }}>
+      Retry with this voice
+    </button>
+  </>;
+}
+
 export function RenderScreen({ title, job, notice, videoId, retrying, canReviseStoryboard, onBack, onPreview, onRetry, onRevise, onCancel }: {
   title: string; job: RenderJob; notice: string; videoId: string | null; retrying: boolean; canReviseStoryboard: boolean;
-  onBack: () => void; onPreview: () => void; onRetry: () => void; onRevise: () => void; onCancel: () => void;
+  onBack: () => void; onPreview: () => void; onRetry: (voice?: VoicePreset) => void; onRevise: () => void; onCancel: () => void;
 }) {
   const failed = job.status === "failed";
   if (failed) return (
@@ -167,9 +182,11 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
             <p className="context">Stopped at {stageLabel[job.stage].toLowerCase()}</p>
             {notice && <p className="notice" role="alert">{notice}</p>}
             {job.failure?.retryable ? <>
-              <button type="button" className="button primary" disabled={retrying} onClick={onRetry}>
+              <button type="button" className="button primary" disabled={retrying} onClick={() => onRetry()}>
                 {retrying ? "Queuing render…" : "Retry render"}
               </button>
+              {job.type === "render" && job.failure.code === "NARRATION_FAILED" &&
+                <ChangeNarrator key={job.id + ":" + job.attempt} currentVoice={job.input.voicePreset} retrying={retrying} onRetry={onRetry} />}
               <p className="description">{job.type === "caption_render" ? "Start again from the saved video and caption edits." : "Start again from the approved storyboard."}</p>
             </> : <>
               <button type="button" className="button primary" onClick={onRevise}>

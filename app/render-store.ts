@@ -153,7 +153,32 @@ export function renderInput(board: Storyboard) {
   return result.input;
 }
 
-export type RenderWorkerReport = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; narrationFailed?: boolean; durationOutsideRange?: boolean; ready?: {
+export function replacementNarration(job: RenderJob, voice: VoicePreset) {
+  if (job.type !== "render" || job.failure?.code !== "NARRATION_FAILED" || job.input.voicePreset === voice) {
+    throw new StoryboardError("JOB_NOT_RETRYABLE", "Choose another voice for a failed narration attempt.");
+  }
+  const settings = narrationSettings(voice);
+  if (voice === "windows" ? process.platform !== "win32" : !settings) {
+    throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
+  }
+  return settings;
+}
+
+type NarrationIssue = "credentials" | "quota" | "voice" | "rate" | "access";
+
+export function failedNarration(label: string, issue?: NarrationIssue): NonNullable<RenderJob["failure"]> {
+  const advice = {
+    credentials: "The provider rejected the speech credentials. Check the key and resource configuration, or choose another narrator.",
+    quota: "The speech account has insufficient quota. Check your remaining credits or choose another narrator.",
+    voice: "This voice is unavailable to the speech account. Choose another narrator.",
+    rate: "The speech provider is limiting requests. Wait a moment and retry, or choose another narrator.",
+    access: "The speech account lacks permission for this request. Check your provider plan and permissions, or choose another narrator.",
+  };
+  return { code: "NARRATION_FAILED", retryable: true,
+    message: `Couldn’t generate narration with ${label}. ${issue ? advice[issue] : "Try again or choose another narrator."}` };
+}
+
+export type RenderWorkerReport = {stage?: RenderStage; progressPercent?: number | null; failed?: boolean; narrationFailed?: boolean; narrationIssue?: NarrationIssue; durationOutsideRange?: boolean; ready?: {
   durationMs: number; width: number; height: number; fps: number; bytes: number; sha256: string;
 }};
 
@@ -197,6 +222,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     SELECT id,attempt,stage,failure_json,? FROM render_jobs WHERE id=?`);
   const requeue = db.prepare(`UPDATE render_jobs SET status='queued',stage='queued',progress_percent=NULL,
     failure_json=NULL,claim_token=NULL,lease_until_ms=NULL,attempt=attempt+1 WHERE id=?`);
+  const updateVoice = db.prepare("UPDATE render_jobs SET voice_preset=?,voice_settings_json=? WHERE id=?");
   const candidate = db.prepare("SELECT id FROM render_jobs WHERE status='queued' ORDER BY rowid LIMIT 1");
   const expire = db.prepare(`UPDATE render_jobs SET status='failed',failure_json=?,claim_token=NULL,lease_until_ms=NULL
     WHERE status='running' AND lease_until_ms <= ?`);
@@ -388,8 +414,8 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     });
   }
 
-  function retry(jobId: string, expectedAttempt: number, key: string) {
-    const hash = createHash("sha256").update(JSON.stringify({ expectedAttempt })).digest("hex");
+  function retry(jobId: string, expectedAttempt: number, key: string, voicePreset?: VoicePreset) {
+    const hash = createHash("sha256").update(JSON.stringify({ expectedAttempt, voicePreset })).digest("hex");
     return transaction(() => {
       const row = getJobRow.get(jobId);
       if (!row || !project.get(row.project_id)) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
@@ -401,6 +427,10 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       if (row.attempt !== expectedAttempt || row.status !== "failed" || !renderFailure(JSON.parse(String(row.failure_json ?? "null")))?.retryable ||
           latestJob.get(row.project_id)?.id !== jobId || anotherActive.get(row.project_id)) {
         throw new StoryboardError("JOB_NOT_RETRYABLE", "This attempt can’t be retried. Open My videos to see the latest render status.");
+      }
+      if (voicePreset) {
+        const settings = replacementNarration(get(jobId)!, voicePreset);
+        updateVoice.run(voicePreset, settings ? JSON.stringify(settings) : null, jobId);
       }
       const now = Date.now();
       archiveFailure.run(now, jobId);
@@ -443,11 +473,11 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const key = `${id}/${token}`;
       const directory = join(mediaRoot, key);
 
-      function fail(durationOutsideRange = false, narrationFailed = false) {
+      function fail(durationOutsideRange = false, narrationFailed = false, narrationIssue?: NarrationIssue) {
         if (stopped) return;
         const failure = durationOutsideRange
           ? { code: "NARRATION_DURATION_OUT_OF_RANGE", message: "The spoken narration runs outside 60–120 seconds. Revise the storyboard length before generating again." }
-          : narrationFailed ? { code: "NARRATION_FAILED", message: `Couldn’t generate narration with ${narrationLabel(row.voice_preset as VoicePreset, savedVoiceLabel(row.voice_settings_json))}. Check the narration provider’s access or quota and retry.` }
+          : narrationFailed ? failedNarration(narrationLabel(row.voice_preset as VoicePreset, savedVoiceLabel(row.voice_settings_json)), narrationIssue)
             : { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available." };
         failed.run(JSON.stringify({ ...failure, retryable: !durationOutsideRange }), id, token);
       }
@@ -471,7 +501,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         child.on("message", (message: RenderWorkerReport) => {
           if (stopped) return;
           try {
-            if (message.failed) { fail(message.durationOutsideRange, message.narrationFailed); return; }
+            if (message.failed) { fail(message.durationOutsideRange, message.narrationFailed, message.narrationIssue); return; }
             if (message.stage) progress.run(message.stage, message.progressPercent ?? null, id, token);
             if (!message.ready) return;
             const info = message.ready;

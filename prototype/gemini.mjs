@@ -1,9 +1,10 @@
 import {setTimeout as wait} from 'node:timers/promises';
 
 export class ProviderHttpError extends Error {
-  constructor(host, status, invalidGeminiKey = false) {
+  constructor(host, status, invalidGeminiKey = false, providerCode = undefined) {
     super(host + ' returned HTTP ' + status + '.');
     this.status = status;
+    this.providerCode = providerCode;
     this.invalidGeminiKey = invalidGeminiKey;
   }
 }
@@ -24,7 +25,8 @@ export async function request(url, keyHeader, key, body, signal) {
       invalidGeminiKey = (Array.isArray(details) && details.some((detail) => detail?.reason === 'API_KEY_INVALID')) ||
         (typeof message === 'string' && /^API key (?:not valid|expired|not found)\b/i.test(message));
     }
-    throw new ProviderHttpError(host, response.status, invalidGeminiKey);
+    const detail = host === 'api.elevenlabs.io' ? (await response.json().catch(() => null))?.detail : undefined;
+    throw new ProviderHttpError(host, response.status, invalidGeminiKey, detail?.code ?? detail?.status);
   }
   return response.json();
 }

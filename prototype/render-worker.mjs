@@ -4,9 +4,26 @@ import {createReadStream} from 'node:fs';
 import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {browserPath, renderCaptionVideo, renderVideo, verifyVideo} from './media.mjs';
+import {AzureSpeechError} from './azure-speech.mjs';
+import {ProviderHttpError} from './gemini.mjs';
 import {narrateScene, studioSpeechConfig} from './providers.mjs';
 import {applyCaptionEdits, captionPatches, readCaptionSource} from './caption-edit.mjs';
 import {buildTimeline, NarrationDurationError, validateStoryboard} from './timeline.mjs';
+
+function narrationIssue(error) {
+  if (error instanceof AzureSpeechError) {
+    if (error.reason === 'AuthenticationFailure') return 'credentials';
+    if (error.reason === 'TooManyRequests') return 'rate';
+    if (error.reason === 'Forbidden') return 'access';
+  }
+  if (error instanceof ProviderHttpError) {
+    if (error.providerCode === 'quota_exceeded') return 'quota';
+    if (error.providerCode === 'voice_not_found') return 'voice';
+    if (error.providerCode === 'missing_permissions' || error.status === 402 || error.status === 403) return 'access';
+    if (error.providerCode === 'invalid_api_key' || error.status === 401) return 'credentials';
+    if (error.status === 429) return 'rate';
+  }
+}
 
 let finished = false;
 const controller = new AbortController();
@@ -21,6 +38,7 @@ process.on('disconnect', () => { if (!finished) process.exit(1); });
 process.once('message', async ({storyboard, caption, directory, narration}) => {
   const report = (message) => process.send(message);
   let stage = caption ? 'timing' : 'narrating';
+  let narrating = false;
   const progress = (value = null) => report({stage, progressPercent: value});
   try {
     signal.throwIfAborted();
@@ -43,12 +61,14 @@ process.once('message', async ({storyboard, caption, directory, narration}) => {
       validateStoryboard(storyboard);
       const inputs = join(directory, 'inputs');
       await mkdir(inputs, {recursive: true});
+      narrating = true;
       const speech = narration ? studioSpeechConfig(narration) : null;
-      if (narration && !speech) throw new Error('The approved narration provider is not configured.');
+      if (narration && !speech) throw new ProviderHttpError('The approved narration provider', 401);
       const tracks = [];
       for (const scene of storyboard.scenes) {
         tracks.push(await narrateScene(scene, scene.id, audio, inputs, speech, signal));
       }
+      narrating = false;
       stage = 'timing';
       progress();
       timeline = buildTimeline(storyboard, tracks);
@@ -87,7 +107,8 @@ process.once('message', async ({storyboard, caption, directory, narration}) => {
   } catch (error) {
     if (signal.aborted) return;
     process.stderr.write((error instanceof Error ? error.message : String(error)) + '\n');
-    report({failed: true, durationOutsideRange: error instanceof NarrationDurationError, narrationFailed: Boolean(narration && stage === 'narrating')});
+    report({failed: true, durationOutsideRange: error instanceof NarrationDurationError, narrationFailed: narrating,
+      narrationIssue: narrating ? narrationIssue(error) : undefined});
     process.exitCode = 1;
   } finally {
     finished = true;

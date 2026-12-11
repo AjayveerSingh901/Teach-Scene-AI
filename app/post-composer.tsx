@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { LibraryIcon } from "./library-icons.js";
 import type { VideoVersion } from "./render-types.js";
 import { POST_CAPTION_LIMIT, type PostCaptionSuggestion, type PostDraft } from "./post-draft-types.js";
 import { InstagramPanel } from "./instagram-panel.js";
@@ -12,7 +14,9 @@ function clearCaptionRecovery(key: string) {
   }
 }
 
-export function PostComposer({ version, onClose, instagramReturn }: { version: VideoVersion; onClose: () => void; instagramReturn?: string | null }) {
+export function PostComposer({ version, onClose, backTarget, instagramReturn }: {
+  version: VideoVersion; onClose: () => void; backTarget: HTMLElement | null; instagramReturn?: string | null;
+}) {
   const url = `/api/v1/videos/${encodeURIComponent(version.id)}`;
   const draftUrl = url + "/post-draft";
   const [saved, setSaved] = useState<PostDraft | null>(null);
@@ -165,16 +169,16 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
     setError("");
   }
 
+  const backButton = <button type="button" className="button share-back" disabled={saving} onClick={() => {
+    if (dirty && !window.confirm("Discard your unsaved post caption edits?")) return;
+    if (saved) clearCaptionRecovery(instagramCaptionKey);
+    leaving.current = true;
+    onClose();
+  }}><LibraryIcon name="back" /><span>Back to Video</span></button>;
+
   return <section className="panel share-composer" aria-labelledby="post-composer-heading">
-    <div className="video-canvas-heading">
-      <h2 id="post-composer-heading" ref={heading} tabIndex={-1}>Draft your post</h2>
-      <button type="button" className="button" disabled={saving} onClick={() => {
-        if (dirty && !window.confirm("Discard your unsaved post caption edits?")) return;
-        if (saved) clearCaptionRecovery(instagramCaptionKey);
-        leaving.current = true;
-        onClose();
-      }}>Back to Video</button>
-    </div>
+    {backTarget ? createPortal(backButton, backTarget) : backButton}
+    <h1 id="post-composer-heading" ref={heading} tabIndex={-1}>Draft your post</h1>
     <p className="description">Write a caption for the selected export, then copy it or review your Reel.</p>
     {error && <p className="notice" role="alert">{error}</p>}
     {!saved && (error ? <button type="button" className="button" onClick={() => setReload(value => value + 1)}>Reload draft</button>
@@ -195,13 +199,15 @@ export function PostComposer({ version, onClose, instagramReturn }: { version: V
             <button type="button" className="button" onClick={() => resolveConflict(true)}>Keep my edits</button>
           </div>
         </div>}
-        <div className="form-actions">
+        <div className="form-actions share-caption-actions">
+          <button type="button" className="button" disabled={drafting} onClick={() => void draftWithAi()}>
+            <LibraryIcon name="spark" />{drafting ? "Drafting…" : suggestion ? "Regenerate suggestion" : "Draft with AI"}
+          </button>
           <button type="submit" className="button primary" disabled={!dirty || invalid || saving || Boolean(conflict)}>
             {saving ? "Saving…" : "Save draft"}
           </button>
-          <button type="button" className="button" disabled={!caption.trim() || invalid} onClick={() => void copyCaption()}>Copy caption</button>
-          <button type="button" className="button" disabled={drafting} onClick={() => void draftWithAi()}>
-            {drafting ? "Drafting…" : suggestion ? "Regenerate suggestion" : "Draft with AI"}
+          <button type="button" className="button" disabled={!caption.trim() || invalid} onClick={() => void copyCaption()}>
+            <LibraryIcon name="copy" />Copy caption
           </button>
         </div>
         <p className="context" role="status">{[saving ? "Saving draft" : dirty ? "Unsaved changes" : saved.revision ? "Draft saved" : "",

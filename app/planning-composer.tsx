@@ -17,6 +17,12 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 
+const planningPrompts = [
+  ["Hook idea", "Suggest an engaging opening hook for this topic."],
+  ["Analogy", "Give me a simple, relatable analogy to explain this concept."],
+  ["Pacing", "How should I pace this explainer so the main idea is easy to follow?"],
+] as const;
+
 export function PlanningComposer({ message, onChange, onTranscript, sending, canSend, visible }: {
   message: string; onChange: (message: string) => void; onTranscript: (transcript: string) => void;
   sending: boolean; canSend: boolean; visible: boolean;
@@ -100,8 +106,17 @@ export function PlanningComposer({ message, onChange, onTranscript, sending, can
 
   return <div className="planning-composer" data-phase={phase}>
     <label className="idea-sr-only" htmlFor="idea-planning-message">Ask the planning assistant</label>
-    <textarea ref={field} id="idea-planning-message" rows={2} maxLength={4000} value={message} disabled={sending}
+    <textarea ref={field} id="idea-planning-message" rows={3} maxLength={4000} value={message} disabled={sending}
       placeholder="Ask for a hook, analogy, or pacing idea…" onChange={event => onChange(event.target.value)} />
+    <div className="planning-prompts" role="group" aria-label="Quick prompt suggestions">
+      <span>Try</span>
+      {planningPrompts.map(([label, prompt]) => <button key={label} type="button" disabled={busy || sending}
+        onClick={() => {
+          if (message.trim() && message !== prompt && !window.confirm("Replace your unsent planning message with this prompt?")) return;
+          onChange(prompt);
+          field.current?.focus();
+        }}>{label}</button>)}
+    </div>
     <div className="planning-composer-actions">
       {busy && <span className="planning-listening" role="status">{phase === "listening" ? "Listening…"
         : phase === "starting" ? "Starting microphone…" : "Transcribing…"}</span>}

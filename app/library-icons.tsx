@@ -14,6 +14,7 @@ const drawings = {
   volume: <path d="M11 5 6 9H3v6h3l5 4zm4 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>,
   muted: <path d="M11 5 6 9H3v6h3l5 4zm4 4 6 6m0-6-6 6"/>,
   pause: <path d="M8 5v14m8-14v14"/>,
+  copy: <><rect x="8" y="4" width="12" height="14" rx="2"/><path d="M16 21H6a2 2 0 0 1-2-2V8"/></>,
   download: <path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/>,
   fullscreen: <path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>,
   play: <path d="m8 5 11 7-11 7z"/>,

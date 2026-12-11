@@ -1,11 +1,12 @@
+import type { ReactNode } from "react";
 import { LibraryIcon } from "./library-icons.js";
 
 const workflow = ["Idea", "Storyboard", "Video", "Share"] as const;
 export const studioPages = [["/studio", "My Videos"], ["/studio/templates", "Templates"], ["/studio/settings", "Settings"]] as const;
 
-export function StudioHeader({ title, step, onIdea, activePage, unavailable }: {
+export function StudioHeader({ title, step, onIdea, activePage, unavailable, action }: {
   title?: string; step?: typeof workflow[number]; onIdea?: () => void;
-  activePage?: string; unavailable?: boolean;
+  activePage?: string; unavailable?: boolean; action?: ReactNode;
 }) {
   return <header className="studio-header">
     <div className="studio-header-inner">
@@ -13,10 +14,10 @@ export function StudioHeader({ title, step, onIdea, activePage, unavailable }: {
         <img src="/assets/teachscene-icon.svg" width="32" height="32" alt="" />TeachScene AI
       </a>
       {activePage ? <nav className="studio-header-nav" aria-label="Studio navigation">
-        {studioPages.map(([href, name]) => <a key={href} href={href} aria-current={href === activePage ? "page" : undefined}>
-          {href === "/studio" && <LibraryIcon name="movie" />}{name}
-        </a>)}
-      </nav> : <a className="studio-my-videos" href="/studio"><LibraryIcon name="movie" />My Videos</a>}
+        <a href="/studio" aria-current={activePage === "/studio" ? "page" : undefined}>
+          <LibraryIcon name="movie" />My Videos
+        </a>
+      </nav> : !action && <a className="studio-my-videos" href="/studio"><LibraryIcon name="movie" />My Videos</a>}
       {title && <span className="studio-project-title" title={title}>
         <LibraryIcon name="storyboard" /><span>{title}</span>
       </span>}
@@ -26,6 +27,7 @@ export function StudioHeader({ title, step, onIdea, activePage, unavailable }: {
           <span className="studio-workflow-label">{name === "Idea" && onIdea ? <button type="button" onClick={onIdea}>{name}</button> : name}</span>
         </li>)}</ol>
       </nav>}
+      {action && <div className="studio-header-action">{action}</div>}
       <details className="studio-header-account" onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
       }} onKeyDown={event => {
@@ -36,7 +38,6 @@ export function StudioHeader({ title, step, onIdea, activePage, unavailable }: {
       }}>
         <summary aria-label="Account"><LibraryIcon name="account" /><span>Account</span><LibraryIcon name="chevron" /></summary>
         <div className="studio-account-menu">
-          {!activePage && studioPages.slice(1).map(([href, name]) => <a key={href} href={href}>{name}</a>)}
           <form method="post" action="/sign-out">
             <button type="submit"><LibraryIcon name="signOut" />Sign out</button>
           </form>

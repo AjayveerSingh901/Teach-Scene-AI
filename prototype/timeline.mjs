@@ -1,11 +1,13 @@
 import {isEclipsePhase} from './eclipse-motion.mjs';
 import {isBrakingPhase} from './braking-motion.mjs';
+import {isIllustration} from './illustrated-motion.mjs';
+import {isPaperBridgePhase} from './paper-bridge-motion.mjs';
 export const FPS = 30;
 export const WIDTH = 1080;
 export const HEIGHT = 1920;
 export const CUE_TOLERANCE_MS = 150;
 export const MODES = ['open', 'close', 'battery', 'flow', 'recap'];
-export const customVisualTypes = /** @type {const} */ (['diagram', 'process', 'braking-distance', 'solar-eclipse']);
+export const customVisualTypes = /** @type {const} */ (['diagram', 'process', 'braking-distance', 'solar-eclipse', 'paper-bridge', 'illustrated']);
 
 /** @param {unknown} value @returns {value is typeof customVisualTypes[number]} */
 export function isCustomVisualType(value) {
@@ -36,9 +38,11 @@ export function validateStoryboard(storyboard) {
       if (scene.id !== 'scene_' + (index + 1) || !isCustomVisualType(scene.visualType) ||
           (scene.visualType === 'solar-eclipse' && !isEclipsePhase(scene.eclipsePhase)) ||
           (scene.visualType === 'braking-distance' && !isBrakingPhase(scene.brakingPhase)) ||
+          (scene.visualType === 'paper-bridge' && !isPaperBridgePhase(scene.paperBridgePhase)) ||
+          (scene.visualType === 'illustrated' && !isIllustration(scene.illustration)) ||
           typeof scene.title !== 'string' || !scene.title.trim() || typeof scene.narration !== 'string' || !words(scene.narration).length ||
           (scene.cue !== undefined && (typeof scene.cue !== 'string' || occurrences(words(scene.narration), scene.cue).length !== 1)) ||
-          (scene.labels !== undefined && (!Array.isArray(scene.labels) || scene.labels.length < 2 || scene.labels.length > 4 ||
+          (scene.labels !== undefined && (!Array.isArray(scene.labels) || scene.labels.length < 1 || scene.labels.length > 4 ||
             scene.labels.some(label => typeof label !== 'string' || !label.trim() || label.length > 34)))) {
         throw new Error('Custom scene ' + (index + 1) + ' has invalid visual or narration data.');
       }
@@ -60,6 +64,15 @@ export function validateStoryboard(storyboard) {
 
 const toFrame = (ms) => Math.ceil(ms * FPS / 1_000);
 const frameTime = (frame) => frame * 1_000 / FPS;
+
+/** @param {string} narration @param {string | undefined} cue @param {number} estimatedMs @param {boolean} hasNextScene */
+export function estimateMotionFrames(narration, cue, estimatedMs, hasNextScene) {
+  const spoken = words(narration);
+  const cueIndex = cue ? occurrences(spoken, cue)[0] ?? 0 : 0;
+  const cueMs = estimatedMs * cueIndex / Math.max(1, spoken.length);
+  const endMs = estimatedMs + (hasNextScene ? PAUSE_MS : 0);
+  return Math.max(0, toFrame(endMs) - toFrame(cueMs) - 1);
+}
 
 function buildCaptions(alignment, offset, endFrame) {
   const groups = [];

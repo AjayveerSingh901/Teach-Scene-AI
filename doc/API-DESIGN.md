@@ -127,6 +127,8 @@ Store the exact input revision and the storyboard pointer when accepting a new g
 
 The server validates the visual type and parameters, verifies that each critical cue resolves to one occurrence in the approved narration, and exposes review flags. Review flags have code, message and blocking fields. Address blocking flags before render approval. Exact frame positions come from the measured narration during rendering. A braking-distance scene uses visual.type braking-distance and visual.parameters.brakingPhase of approach, reaction, braking, or compare. The renderer times the corresponding car motion and distance markers to the scene cue. A solar-eclipse scene uses visual.type solar-eclipse and visual.parameters.eclipsePhase of approach, alignment, footprint, or departure. Its Moon and shadow animate from the scene cue.
 
+Bridge measurement diagrams and processes may include `visual.parameters.bridgeMeasurements`. New entries have a `bridgeId`, a measurement `kind` such as load, span, or deflection, a canonical `unit`, and either a numeric `value` or `range` with numeric `min` and `max`. Use `single` as the bridge ID when the narration gives no bridge name. An optional `range.maxUnit` records a different unit on the upper bound. The review screen and export derive their labels from these entries. Earlier storyboard versions keep their display, including legacy records without a measurement kind and versions with only `visual.parameters.labels`.
+
 ## 5. Render Approval and Job Status
 
 | Method and route | Request | Response |
@@ -137,7 +139,7 @@ The server validates the visual type and parameters, verifies that each critical
 | `POST /projects/{projectId}/rerender-jobs` | sourceVideoVersionId and an idempotency key. | **202** with a new render job using that export’s approved storyboard and narrator. The source MP4 remains available. **409 RENDER_ACTIVE_CONFLICT** if the project already has an active render. |
 | `GET /jobs/{jobId}` | No body. | **200** with the current job. A failed job is returned as job data with a structured failure. |
 | `POST /jobs/{jobId}/cancel` | `{"expectedAttempt":1}` and an idempotency key. | **202** with a terminal render job whose failure code is `RENDER_CANCELLED`. Earlier exports are preserved, and the cancelled job can be started again through retry. A stale or completed attempt returns **409 RENDER_CANCEL_CONFLICT**. |
-| `POST /jobs/{jobId}/retry` | `{"expectedAttempt":1}` plus a new idempotency key. Send the failed job’s current `attempt`. | **202** with the same job, the next attempt number, and cleared progress and failure. A stale, superseded, active, nonretryable, or successful attempt returns **409 JOB_NOT_RETRYABLE**. Repeat the same key and body after an uncertain response to replay the acknowledgment. |
+| `POST /jobs/{jobId}/retry` | `{"expectedAttempt":1}` plus a new idempotency key. Send the failed job’s current `attempt`. For `NARRATION_FAILED`, include an optional `voicePreset` from `GET /narration-voices` to select a different voice. | **202** with the same job and approved storyboard, the next attempt number, and cleared progress and failure. A stale, superseded, active, nonretryable, or successful attempt returns **409 JOB_NOT_RETRYABLE**. Repeat the same key and body after an uncertain response to replay the acknowledgment. |
 
 **Approve the exact version displayed**
 
