@@ -15,8 +15,9 @@ COPY --chown=node:node tsconfig.json ./
 COPY --chown=node:node app ./app
 COPY --chown=node:node prototype ./prototype
 COPY --chown=node:node scripts ./scripts
-RUN npm run build
+RUN npm run build && node scripts/build-video.mjs
 
 ENV NODE_ENV=production \
+    TEACHSCENE_VIDEO_BUNDLE=/srv/teachscene/dist/video-bundle \
     REMOTION_BROWSER_EXECUTABLE=/usr/bin/chromium
 CMD ["npm", "start"]

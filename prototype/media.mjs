@@ -1,17 +1,34 @@
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {copyFile, unlink} from 'node:fs/promises';
+import {copyFile, cp, mkdtemp, unlink} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
-import {bundle} from '@remotion/bundler';
 import {renderMedia, selectComposition} from '@remotion/renderer';
 import {FPS, WIDTH, HEIGHT} from './timeline.mjs';
 
 const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
 const entryPoint = fileURLToPath(new URL('./video.jsx', import.meta.url));
+
+async function prepareBundle(assetsDir, onPhase) {
+  const source = process.env.TEACHSCENE_VIDEO_BUNDLE;
+  if (!source) {
+    onPhase?.('bundle');
+    const {bundle} = await import('@remotion/bundler');
+    return bundle({entryPoint, publicDir: assetsDir});
+  }
+  onPhase?.('stage-assets');
+  const target = await mkdtemp(join(dirname(assetsDir), 'composition-'));
+  await cp(source, target, {recursive: true});
+  await cp(assetsDir, join(target, 'public'), {recursive: true});
+  return target;
+}
+
+const hostedOptions = process.env.TEACHSCENE_VIDEO_BUNDLE
+  ? {concurrency: 1, disallowParallelEncoding: true, x264Preset: 'veryfast', timeoutInMilliseconds: 120000}
+  : {};
 
 function mediaTool(name) {
   const override = process.env[name === 'ffprobe' ? 'TEACHSCENE_FFPROBE_PATH' : 'TEACHSCENE_FFMPEG_PATH'];
@@ -86,13 +103,13 @@ export async function renderCaptionVideo(baseVideo, timeline, patches, output, a
   const renderedPath = join(dirname(output), 'video-only.mp4');
   await copyFile(baseVideo, stagedSource);
   try {
-    const serveUrl = await bundle({entryPoint, publicDir: assetsDir});
+    const serveUrl = await prepareBundle(assetsDir);
     signal?.throwIfAborted();
     const inputProps = {sourceName, kind: timeline.kind ?? 'circuit', durationInFrames: timeline.durationInFrames, patches};
-    const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable, cancelSignal});
+    const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable, cancelSignal, timeoutInMilliseconds: hostedOptions.timeoutInMilliseconds});
     await renderMedia({
       serveUrl, composition, inputProps, codec: 'h264', muted: true, imageFormat: 'png', crf: 16,
-      outputLocation: renderedPath, browserExecutable, concurrency: 4, onProgress, cancelSignal,
+      outputLocation: renderedPath, browserExecutable, concurrency: 4, ...hostedOptions, onProgress, cancelSignal,
     });
     await copyVideoAudio(renderedPath, stagedSource, output, signal);
   } finally {
@@ -101,16 +118,15 @@ export async function renderCaptionVideo(baseVideo, timeline, patches, output, a
 }
 
 export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress, cancelSignal, signal, onPhase}) {
-  onPhase?.("bundle");
-  serveUrl ??= await bundle({entryPoint, publicDir: assetsDir});
+  serveUrl ??= await prepareBundle(assetsDir, onPhase);
   signal?.throwIfAborted();
   onPhase?.("select-composition");
   const inputProps = {timeline};
-  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal});
+  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal, timeoutInMilliseconds: hostedOptions.timeoutInMilliseconds});
   onPhase?.("encode");
   await renderMedia({
     serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
-    outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, onProgress, cancelSignal,
+    outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, ...hostedOptions, onProgress, cancelSignal,
   });
   return serveUrl;
 }

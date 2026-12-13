@@ -855,6 +855,11 @@ The account screens run locally and on the public deployment. Durable storage fo
 - The Atlas worker logs phases, elapsed seconds, progress, exit code or signal, server RSS and available Linux cgroup counters. Only fixed error categories from the last 8 KiB of tool output are logged. Raw error text stays private.
 - TypeScript, production build and all 49 tests passed. An isolated local MongoDB job with an invalid browser executable reported Chromium failure during composition selection, exit 1. Public verification pending.
 
+### Prepare Remotion during deployment (13 December 2026)
+- Live attempt 4 on 326214d completed Kokoro narration and timing. The worker reported a memory failure and SIGABRT during bundling at 166 seconds, before rendering any frames. Container peak was 400 MiB of 512 MiB with zero reported OOM kills.
+- Docker now bundles shared animation code at build time. Each hosted render stages its own copy and private audio under the job directory. Hosted encoding runs separately from frame generation with a single frame worker. Local development keeps on-demand bundling.
+- TypeScript, app and bundle builds and 49 tests passed. A local one-second render from the prebuilt bundle produced 1080 × 1920 H.264 with AAC and left the shared bundle free of test audio. A full public retry is pending.
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |
