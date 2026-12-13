@@ -1,3 +1,5 @@
+import {LessonGraphic, Subject} from './lesson-video.jsx';
+import {isSimulation} from './lesson-motion.mjs';
 import React from 'react';
 import {illustrationFrame, illustrationPose} from './illustrated-motion.mjs';
 
@@ -18,7 +20,8 @@ function Shape({object, width, height}) {
       return <ellipse rx={width / 2} ry={height / 2} fill={fill} />;
     case 'rectangle':
       return <rect x={-width / 2} y={-height / 2} width={width} height={height} rx={Math.min(width, height, 22) / 4} fill={fill} />;
-    default: {
+    case 'polygon':
+    case 'line': {
       const points = object.points.reduce((pairs, point, index) => {
         if (index % 2 === 0) pairs.push([(point / 100 - .5) * width, (object.points[index + 1] / 100 - .5) * height].join(','));
         return pairs;
@@ -27,10 +30,12 @@ function Shape({object, width, height}) {
         ? <polyline points={points} fill="none" stroke={fill} strokeWidth={illustrationFrame.lineStroke} strokeLinecap="round" strokeLinejoin="round" />
         : <polygon points={points} fill={fill} />;
     }
+    default: return <Subject shape={object.shape} width={width} height={height} fill={fill} />;
   }
 }
 
 export function IllustratedGraphic({illustration, elapsedFrames, availableFrames}) {
+  if (isSimulation(illustration)) return <LessonGraphic illustration={illustration} elapsedFrames={elapsedFrames} availableFrames={availableFrames} />;
   const [light, dark, line] = palettes[illustration.style];
   const {width, height} = illustrationFrame;
   return <svg viewBox={`0 0 ${width} ${height}`} width="100%" height="100%" aria-hidden="true"

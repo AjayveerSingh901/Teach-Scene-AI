@@ -1,3 +1,4 @@
+import {isSimulation} from './lesson-motion.mjs';
 import {EclipseGraphic} from "./eclipse-video.jsx";
 import {BrakingGraphic} from "./braking-video.jsx";
 import {PaperBridgeGraphic} from "./paper-bridge-video.jsx";
@@ -134,6 +135,7 @@ export function CustomExplainer({timeline}) {
   if (!scene) return null;
   const caption = scene.captions.find(item => frame >= item.startFrame && frame < item.endFrame);
   const elapsed = frame - scene.cueFrame;
+  const lesson = scene.visualType === 'illustrated' && isSimulation(scene.illustration);
   const supportsWaterStage = scene.visualType === "diagram" || scene.visualType === "process";
   const waterStage = supportsWaterStage && /water cycle/i.test(timeline.title)
     ? waterStages.findIndex(stage => stage.test(scene.title)) : -1;
@@ -154,9 +156,9 @@ export function CustomExplainer({timeline}) {
       ))}
       <div style={{position: 'absolute', top: 114, left: 68, width: 914}}>
         <div style={{fontSize: 32, color: violet, fontWeight: 700, lineHeight: 1.15, overflowWrap: 'anywhere'}}>{timeline.title}</div>
-        <h1 style={{fontSize: scene.title.length > 56 ? 52 : 76, lineHeight: 1.05, letterSpacing: -2, margin: '32px 0', overflowWrap: 'anywhere'}}>{scene.title}</h1>
+        <h1 style={{fontSize: lesson ? (scene.title.length > 56 ? 44 : 62) : scene.title.length > 56 ? 52 : 76, lineHeight: 1.05, letterSpacing: -2, margin: '32px 0', overflowWrap: 'anywhere'}}>{scene.title}</h1>
       </div>
-      <div style={{...plate, position: 'absolute', left: 68, right: 98, top: 518, height: 665, overflow: 'hidden'}}>
+      <div style={{...plate, position: 'absolute', ...(lesson ? {left: 36, right: 36, top: 408, height: 896} : {left: 68, right: 98, top: 518, height: 665}), overflow: 'hidden'}}>
         <TeachingGraphic timeline={timeline} scene={scene} index={index} elapsed={elapsed}
           waterStage={waterStage} motion={motion} labelTargets={labelTargets} />
       </div>

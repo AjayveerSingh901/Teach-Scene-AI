@@ -1,5 +1,6 @@
+import {isSimulation} from './lesson-motion.mjs';
 export const illustrationStyles = /** @type {const} */ (['studio', 'daylight', 'blueprint']);
-export const illustrationShapes = /** @type {const} */ (['ellipse', 'rectangle', 'polygon', 'line']);
+export const illustrationShapes = /** @type {const} */ (['ellipse', 'rectangle', 'polygon', 'line', 'car', 'gear', 'cloud', 'droplet', 'sun', 'coin', 'server', 'laptop', 'arrow']);
 export const illustrationColors = /** @type {const} */ (['white', 'ink', 'violet', 'blue', 'cyan', 'green', 'amber', 'orange', 'red', 'gray']);
 export const illustrationActions = /** @type {const} */ (['still', 'move', 'grow', 'turn', 'pulse', 'reveal']);
 export const illustrationFrame = {width: 914, height: 665, lineStroke: 6};
@@ -19,14 +20,21 @@ export const illustrationMotionFrames = 180;
  * @property {number} [delay]
  * @property {number[]} [points]
  */
-/** @typedef {{style: typeof illustrationStyles[number], objects: IllustrationObject[]}} Illustration */
+/** @typedef {{style: typeof illustrationStyles[number], objects: IllustrationObject[]}} Drawing */
+/** @typedef {Drawing | import('./lesson-motion.mjs').Simulation} Illustration */
 
 const within = (value, minimum, maximum) => Number.isInteger(value) && value >= minimum && value <= maximum;
 
 /** @param {unknown} value @returns {value is Illustration} */
 export function isIllustration(value) {
+  return isSimulation(value) || isDrawing(value);
+}
+
+/** @param {unknown} value @returns {value is Drawing} */
+function isDrawing(value) {
   if (!value || typeof value !== 'object') return false;
-  const {style, objects} = /** @type {Illustration} */ (value);
+  if ('lesson' in value || 'step' in value) return false;
+  const {style, objects} = /** @type {Drawing} */ (value);
   return illustrationStyles.includes(style) && Array.isArray(objects) &&
     objects.length >= 2 && objects.length <= 14 && objects.every(isObject) &&
     objects.some(object => object.action !== 'still');
@@ -82,9 +90,9 @@ function rotationScale(object) {
 
 /** Fit generated geometry to the canvas before it can be approved. Saved plans are validated as written. */
 export function fitGeneratedIllustration(value) {
-  if (isIllustration(value)) return value;
+  if (isDrawing(value)) return value;
   if (!value || typeof value !== 'object') return null;
-  const plan = /** @type {Illustration} */ (value);
+  const plan = /** @type {Drawing} */ (value);
   if (!Array.isArray(plan.objects) || plan.objects.length > 14) return null;
   if (plan.objects.some(object => !object || !within(object.width, 2, 100) || !within(object.height, 2, 100) ||
       !within(object.x, 0, 100) || !within(object.y, 0, 100) ||
@@ -122,7 +130,34 @@ export function fitGeneratedIllustration(value) {
     }
   }
   const fitted = {...plan, objects};
-  return isIllustration(fitted) ? fitted : null;
+  if (isIllustration(fitted)) return fitted;
+
+  // Clamping an outward move at the edge can erase it. Reframe the whole shot
+  // using both endpoints so connected parts keep their position and travel.
+  if (!plan.objects.some(object => object.action === 'move')) return null;
+  const endpoints = plan.objects.flatMap(object => object.action === 'move'
+    ? [object, {...object, x: object.x + (object.dx ?? 0), y: object.y + (object.dy ?? 0)}]
+    : [object]);
+  const horizontal = translationRange(endpoints, 'x', 'width');
+  const vertical = translationRange(endpoints, 'y', 'height');
+  if (horizontal.min > horizontal.max || vertical.min > vertical.max) return null;
+  const x = clampToRange(0, horizontal);
+  const y = clampToRange(0, vertical);
+  const reframed = {...plan, objects: plan.objects.map(o => ({...o, x: o.x + x, y: o.y + y}))};
+  return isIllustration(reframed) ? reframed : null;
+}
+
+/** Stage a static generated drawing in layer order only when a redraw cannot provide motion.
+ * @param {unknown} value
+ */
+export function stageStaticIllustration(value) {
+  if (!value || typeof value !== 'object') return null;
+  const plan = /** @type {Drawing} */ (value);
+  if (!Array.isArray(plan.objects) || plan.objects.length < 2 || plan.objects.length > 14 ||
+      !plan.objects.every(object => object?.action === 'still')) return null;
+  return fitGeneratedIllustration({...plan, objects: plan.objects.map((object, index) => ({
+    ...object, action: 'reveal', delay: Math.round(70 * index / (plan.objects.length - 1)),
+  }))});
 }
 
 /** @param {IllustrationObject[]} group @param {'x' | 'y'} axis @param {'width' | 'height'} size */

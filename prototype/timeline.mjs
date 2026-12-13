@@ -1,3 +1,4 @@
+import {CompoundAmountError, isSimulation, needsCustomAmounts} from './lesson-motion.mjs';
 import {isEclipsePhase} from './eclipse-motion.mjs';
 import {isBrakingPhase} from './braking-motion.mjs';
 import {isIllustration} from './illustrated-motion.mjs';
@@ -34,7 +35,12 @@ export function validateStoryboard(storyboard) {
         !Array.isArray(storyboard.scenes) || storyboard.scenes.length < 3 || storyboard.scenes.length > 8) {
       throw new Error('Provide a title and three to eight custom scenes.');
     }
+    const quantitative = needsCustomAmounts(storyboard.title, storyboard.scenes);
     for (const [index, scene] of storyboard.scenes.entries()) {
+      if (scene.visualType === 'illustrated' && isSimulation(scene.illustration) &&
+          scene.illustration.lesson === 'compound' && quantitative) {
+        throw new CompoundAmountError();
+      }
       if (scene.id !== 'scene_' + (index + 1) || !isCustomVisualType(scene.visualType) ||
           (scene.visualType === 'solar-eclipse' && !isEclipsePhase(scene.eclipsePhase)) ||
           (scene.visualType === 'braking-distance' && !isBrakingPhase(scene.brakingPhase)) ||

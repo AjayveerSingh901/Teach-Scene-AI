@@ -1,3 +1,4 @@
+import { CompoundAmountError } from "../prototype/lesson-motion.mjs";
 import { isCustomVisualType, MODES, validateStoryboard } from "../prototype/timeline.mjs";
 import type { StoryboardContent } from "./storyboard-types.js";
 import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
@@ -34,7 +35,10 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
     try {
       validateStoryboard(input);
       return { input };
-    } catch {
+    } catch (error) {
+      if (error instanceof CompoundAmountError) {
+        return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: error.message } };
+      }
       return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "Use three to eight supported scenes with valid narration cues and motion phases." } };
     }
   }

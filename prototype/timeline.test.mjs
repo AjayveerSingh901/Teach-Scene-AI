@@ -1,4 +1,4 @@
-import {fitGeneratedIllustration, illustrationFrame, illustrationPose, isIllustration} from './illustrated-motion.mjs';
+import {stageStaticIllustration, fitGeneratedIllustration, illustrationFrame, illustrationPose, isIllustration} from './illustrated-motion.mjs';
 import {eclipseFrame} from './eclipse-motion.mjs';
 import {brakingFrame, brakingLanes} from './braking-motion.mjs';
 import assert from 'node:assert/strict';
@@ -340,4 +340,28 @@ test('a full turn fits wide and off-center saved illustrations inside the frame'
     assert.equal(illustrationPose(object, 28, 100).angle, 360);
   }
   assert.equal(illustrationPose({...wide, width: 20}, 7, 100).scale, 1);
+});
+
+test('an upward lift at the top edge keeps its full travel and attached parts', () => {
+  const platform = {shape: 'rectangle', color: 'amber', x: 80, y: 5, width: 30, height: 15, action: 'move', dy: -10};
+  const piston = {...platform, y: 20, width: 16, height: 10};
+  const pipe = {...platform, y: 70, action: 'still', dy: 0};
+  const plan = {style: 'studio', objects: [platform, piston, pipe]};
+  const fitted = fitGeneratedIllustration(plan);
+  assert.ok(isIllustration(fitted));
+  assert.deepEqual(fitted.objects.map(o => o.y), [20, 35, 85]);
+  assert.deepEqual(fitted.objects.map(o => illustrationPose(o, 180, 180).y), [10, 25, 85]);
+  assert.equal(platform.y, 5);
+});
+
+test('static drawings can reveal in layer order without weakening saved plan validation', () => {
+  const part = {shape: 'rectangle', color: 'gray', x: 20, y: 60, width: 15, height: 30, action: 'still'};
+  const plan = {style: 'daylight', objects: [part, {...part, color: 'blue', width: 10}, {...part, y: 45}]};
+  const staged = stageStaticIllustration(plan);
+  assert.ok(isIllustration(staged));
+  assert.deepEqual(staged.objects.map(o => illustrationPose(o, 60, 180).opacity), [1, 0, 0]);
+  assert.deepEqual(staged.objects.map(o => illustrationPose(o, 180, 180).opacity), [1, 1, 1]);
+  assert.equal(isIllustration(plan), false);
+  assert.equal(stageStaticIllustration({...plan, objects: [part, {...part, shape: 'polygon'}]}), null);
+  assert.equal(stageStaticIllustration({...plan, objects: [part, {...part, action: 'move'}]}), null);
 });

@@ -1,0 +1,210 @@
+import {createRequire} from 'node:module';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {isIllustration, illustrationShapes} from './illustrated-motion.mjs';
+import {lessons, selectedShot, liftPose, inputCylinder, needsCustomAmounts} from './lesson-motion.mjs';
+
+const titles = ['How a hydraulic lift works', 'The water cycle', 'DNS basics', 'Compound interest'];
+const bundle = await build({
+  entryPoints: ['prototype/illustrated-video.jsx'], format: 'cjs', platform: 'node',
+  external: ['react'], bundle: true, write: false,
+});
+const mod = {exports:{}};
+// Load the local component with the test runner's React instance.
+const component = new Function('module', 'require', bundle.outputFiles[0].text);
+component(mod, createRequire(import.meta.url));
+function draw(illustration, elapsedFrames) {
+  return renderToStaticMarkup(React.createElement(mod.exports.IllustratedGraphic, {illustration, elapsedFrames, availableFrames: 450}));
+}
+
+test('lift maintains swept volume and platform continuity across each stroke', () => {
+  const pose = liftPose;
+  for (const step of ['setup','press','rise','lower']) {
+    for (let i=0;i<=100;i++) {
+      const {small, large, handle} = pose(step, i/100);
+      assert.ok(handle + inputCylinder.handleHeight < inputCylinder.opening);
+      assert.ok(Math.abs(small-390-3*(390-large))<1e-8);
+      assert.ok(large>=340 && large<=390 && small>=390 && small<=540);
+    }
+  }
+  for (const [a,b] of [['setup','press'],['press','rise'],['rise','lower'],['lower','setup']]) {
+    assert.deepEqual(pose(a,1),pose(b,0));
+  }
+});
+
+test('all approved shots animate after their cue and render without invalid coordinates', () => {
+  Object.values(lessons).forEach(({actions},index)=>{
+    for (const step of Object.keys(actions)) {
+      const {illustration,motion} = selectedShot(titles[index],step);
+      assert.ok(isIllustration(illustration));
+      assert.equal(motion,actions[step]);
+      const start=draw(illustration,0);
+      assert.equal(start,draw(illustration,-12));
+      const mid=draw(illustration,223);
+      assert.notEqual(start,mid);
+      assert.doesNotMatch(mid,/NaN|undefined|Infinity/);
+    }
+  });
+  assert.equal(selectedShot('A bicycle', 'rise'),undefined);
+  assert.equal(selectedShot('DNS','rise'),undefined);
+  assert.equal(isIllustration({lesson:'lift',step:'constructor'}),false);
+  assert.equal(isIllustration({lesson:'__proto__',step:'rise'}),false);
+});
+
+test('general drawings support each reusable symbol with the standard animation clock', () => {
+  for (const shape of illustrationShapes.slice(4)) {
+    const subject={shape,color:'blue',width:28,height:36,x:25,y:50,action:'move',dx:40};
+    const illustration={style:'studio',objects:[subject,{...subject,shape:'rectangle',y:80,action:'still'}]};
+    assert.ok(isIllustration(illustration));
+    assert.match(draw(illustration,50),/0 0 100 100/);
+    assert.notEqual(draw(illustration,0),draw(illustration,180));
+  }
+});
+
+test('generated lesson shots survive approval, scoped revision and custom replacement', async t => {
+  const {outputFiles} = await build({
+    stdin: {contents: "export * from './app/storyboard-generator.ts'; export * from './app/storyboard-render.ts';", resolveDir:process.cwd()},
+    format:'esm',platform:'node',bundle:true,write:false,
+  });
+  const {generateStoryboard,reviseStoryboard,checkStoryboardRender} = await import(
+    'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+  const originalKey = process.env.GEMINI_API_KEY;
+  process.env.GEMINI_API_KEY='test-only';
+  t.after(() => {
+    if(originalKey===undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY=originalKey;
+  });
+  const scenes = Object.keys(lessons.lift.actions).map(shot=>({
+    title:shot,visualType:'illustrated',motion:'Lift',shot,cue:'Watch',reviewNote:'',
+    narration:'Watch the piston ' + 'as the liquid moves through the connected cylinders. '.repeat(5),
+  }));
+  const replies = [scenes,[{...scenes[1],narration:scenes[1].narration+' Look closely.'}],
+    [{...scenes[1],shot:'custom'}],
+    [{motion:'Move the gear.',illustration:{style:'studio',objects:[
+      {shape:'rectangle',color:'gray',x:50,y:80,width:60,height:6,action:'still'},
+      {shape:'gear',color:'amber',x:40,y:40,width:30,height:35,action:'turn'},
+    ]}}],
+  ];
+  let lastPrompt;
+  t.mock.method(globalThis,'fetch',async (url,options) => {
+    lastPrompt=JSON.parse(options.body).contents[0].parts[0].text;
+    const text=JSON.stringify({scenes:replies.shift()});
+    return Response.json({candidates:[{content:{parts:[{text}]}}]});
+  });
+  const draft={title:titles[0],explanation:''};
+  const signal=new AbortController().signal;
+  const board=await generateStoryboard(draft,'mock',signal);
+  const approval=checkStoryboardRender(board);
+  assert.deepEqual(approval.input.scenes.map(s=>s.illustration.step),scenes.map(s=>s.shot));
+  const revision=await reviseStoryboard(board,draft,'Simplify',board.scenes[1].id,'mock',signal);
+  assert.equal(revision.scenes[0],board.scenes[0]);
+  assert.equal(revision.scenes[1].visual.parameters.illustration.step,'press');
+  const custom=await reviseStoryboard(revision,draft,'Replace with a gear',board.scenes[1].id,'mock',signal);
+  assert.equal(checkStoryboardRender(custom).input.scenes[1].illustration.objects[1].shape,'gear');
+  for (const shot of ['release', 'rain', undefined]) {
+    replies.push([{...scenes[1],shot,motion:'Lower the car'}]);
+    await assert.rejects(reviseStoryboard(board,draft,'Lower the car',board.scenes[1].id,'mock',signal),
+      /unsupported animation|without choosing an animation/);
+  }
+  replies.push([{...scenes[1],shot:'lower',motion:'Lower the car'}]);
+  const lowered=await reviseStoryboard(board,draft,'Lower the car',board.scenes[1].id,'mock',signal);
+  const input=checkStoryboardRender(lowered).input.scenes[1];
+  assert.equal(input.illustration.step,'lower');
+  assert.equal(input.motion,lessons.lift.actions.lower);
+
+  const bridge={...scenes[1],shot:'lower',motion:'Lower the car onto the bridge.',
+    narration:'Lower the car onto the bridge. '+scenes[1].narration};
+  replies.push([bridge]);
+  const overBridge=await reviseStoryboard(board,draft,bridge.motion,board.scenes[1].id,'mock',signal);
+  const bridgeInput=checkStoryboardRender(overBridge).input.scenes[1];
+  assert.equal(bridgeInput.illustration.step,'lower');
+  assert.equal(bridgeInput.motion,lessons.lift.actions.lower);
+
+  const finance={title:'Compound interest',explanation:''};
+  const qualitative=Object.keys(lessons.compound.actions).map(shot=>({
+    title:shot,visualType:'illustrated',shot,motion:'Show the deposit',cue:'Watch',reviewNote:'',
+    narration:'Watch the balance grow. '+'Keeping interest invested increases the balance that earns future interest. '.repeat(4),
+  }));
+  const exact={...qualitative[1],narration:'Ten original coins earn one additional coin. '+qualitative[1].narration};
+  const drawing={motion:'Highlight the account.',illustration:{style:'studio',objects:[
+    {shape:'rectangle',color:'gray',x:50,y:80,width:60,height:6,action:'still'},
+    {shape:'laptop',color:'blue',x:40,y:40,width:30,height:35,action:'pulse'},
+  ]}};
+  replies.push(qualitative);
+  const balance=await generateStoryboard(finance,'mock',signal);
+  assert.equal(checkStoryboardRender(balance).input.scenes[1].illustration.step,'earn');
+  const stale=structuredClone(balance);
+  stale.scenes[1].narration=exact.narration;
+  assert.match(checkStoryboardRender(stale).failure.message,/custom drawing/);
+  replies.push(qualitative.with(1,exact),qualitative.map(()=>drawing));
+  const numeric=await generateStoryboard(finance,'mock',signal);
+  assert.deepEqual(checkStoryboardRender(numeric).input.scenes.map(s=>s.illustration),qualitative.map(()=>drawing.illustration));
+  replies.push([{...exact,narration:'10 coins earn 1 coin. '+qualitative[1].narration}],qualitative.map(()=>drawing));
+  const changed=await reviseStoryboard(balance,finance,'Use exact numbers',balance.scenes[1].id,'mock',signal);
+  assert.deepEqual(checkStoryboardRender(changed).input.scenes[1].illustration,drawing.illustration);
+  // An amount in the opening custom drawing rules out fixed stacks later on.
+  const deposit={...qualitative[0],narration:'Start with three coins. '+qualitative[0].narration};
+  const coins={...drawing,illustration:{style:'studio',objects:[25,50,75].map(x=>({
+    shape:'coin',color:'amber',x,y:40,width:16,height:20,action:'reveal',
+  }))}};
+  const mixed=structuredClone(balance);
+  mixed.scenes[0].narration=deposit.narration;
+  mixed.scenes[0].visual.parameters.illustration=coins.illustration;
+  assert.match(checkStoryboardRender(mixed).failure?.message ?? '',/custom drawing/);
+  replies.push([{...deposit,shot:'custom',illustration:coins.illustration}], [drawing,drawing,drawing]);
+  const revisedDeposit=await reviseStoryboard(balance,finance,'Start with three coins',balance.scenes[0].id,'mock',signal);
+  const request=JSON.parse(lastPrompt.split('\n').at(-1));
+  assert.equal(request.balanceContext[0].narration,deposit.narration);
+  assert.deepEqual(request.scenes.map(part=>part.title),['earn','reinvest','grow']);
+  const exported=checkStoryboardRender(revisedDeposit).input.scenes;
+  assert.deepEqual(exported[0].illustration,coins.illustration);
+  for (const [i,part] of exported.entries()) {
+    assert.equal(part.illustration.lesson,undefined);
+    if (i) assert.equal(part.narration,balance.scenes[i].narration);
+  }
+  const stack=count=>({...drawing,illustration:{style:'studio',objects:Array.from({length:count},(_,i)=>({
+    ...coins.illustration.objects[0],x:10+i*10,width:8,
+  }))}});
+  const depositPatch=count=>({...deposit,shot:'custom',illustration:stack(count).illustration,
+    narration:'Start with '+count+' coins. '+qualitative[0].narration});
+  replies.push([depositPatch(3)],[stack(4),stack(4),stack(5)]);
+  const first=await reviseStoryboard(balance,finance,'Start with three coins',balance.scenes[0].id,'mock',signal);
+  const counts=board=>checkStoryboardRender(board).input.scenes.map(part=>part.illustration.objects.length);
+  assert.deepEqual(counts(first),[3,4,4,5]);
+  replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
+  const second=await reviseStoryboard(JSON.parse(JSON.stringify(first)),finance,'Start with six coins',first.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(second),[6,7,7,8]);
+  assert.deepEqual(counts(first),[3,4,4,5]);
+  assert.deepEqual(JSON.parse(lastPrompt.split('\n').at(-1)).scenes.map(s=>s.title),['earn','reinvest','grow']);
+  // Legacy coin stacks have no marker. Other redraws can use account graphics instead of coins.
+  const legacy=structuredClone(first);
+  for (const scene of legacy.scenes) delete scene.visual.parameters.balanceDependent;
+  replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
+  const updatedLegacy=await reviseStoryboard(legacy,finance,'Start with six coins',legacy.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(updatedLegacy),[6,7,7,8]);
+  assert.ok(revisedDeposit.scenes.slice(1).every(s=>s.visual.parameters.balanceDependent));
+  replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
+  const updatedAccount=await reviseStoryboard(revisedDeposit,finance,'Start with six coins',revisedDeposit.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(updatedAccount),[6,7,7,8]);
+  const patience='One important idea is patience. ';
+  replies.push([{...qualitative[1],narration:patience+qualitative[1].narration}]);
+  const ordinary=await reviseStoryboard(balance,finance,'Mention patience',balance.scenes[1].id,'mock',signal);
+  assert.deepEqual(ordinary.scenes.map(s=>s.visual),balance.scenes.map(s=>s.visual));
+  replies.push([{...depositPatch(6),narration:patience+depositPatch(6).narration}]);
+  const unchanged=await reviseStoryboard(second,finance,'Mention patience',second.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(unchanged),[6,7,7,8]);
+  assert.equal(replies.length,0);
+});
+
+test('financial quantities exclude ordinary counts and time references',()=>{
+  const detects=narration=>needsCustomAmounts('Compound interest',[{title:'Step 1',narration}]);
+  for(const text of ['One important idea is patience.', 'Two friends save for 3 years.', 'Review one lesson at a time.']) {
+    assert.equal(detects(text),false,text);
+  }
+  for(const text of ['Ten original coins earn one additional coin.', 'Deposit $600.', 'A rate of five percent.', '3 coins', 'The balance grows to 120.', 'Earn 2.5% annually.']) {
+    assert.equal(detects(text),true,text);
+  }
+});

@@ -1,3 +1,4 @@
+import { isSimulation } from "../prototype/lesson-motion.mjs";
 import { NarrationPicker } from "./narration-picker.js";
 import { narrationLabel, type VoicePreset } from "./render-types.js";
 import { StudioHeader } from "./studio-header.js";
@@ -150,7 +151,7 @@ function IllustrationPreview({ illustration, title, availableFrames }: {
 }) {
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const previewFrames = Math.min(illustrationMotionFrames, availableFrames);
+  const previewFrames = isSimulation(illustration) ? availableFrames : Math.min(illustrationMotionFrames, availableFrames);
 
   useEffect(() => {
     if (!playing) return;

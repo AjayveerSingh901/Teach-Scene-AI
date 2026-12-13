@@ -1,10 +1,16 @@
 # TeachScene AI Project Status
 
-Updated 8 December 2026.
+Updated 13 December 2026.
 
 This is the record of what has been implemented and checked. The [PRD](PRD.md), [API design](API-DESIGN.md), and [database design](DATABASE-DESIGN.md) describe planned behavior. The [Stitch canvas](https://stitch.withgoogle.com/projects/2018989880669039532) is the visual reference.
 
 Update this document in the same change as each feature. Record the outcome, where it lives, how it was verified, and what is pending. Mark a feature **Verified** only after it has passed a relevant check. Record failures or verification limits when they apply.
+
+## Animation release check (13 December 2026)
+
+The creator reviewed the locally generated video and approved the animation update for GitHub. The local production build, TypeScript check and all 42 tests passed. Public deployment and end-to-end production generation still need verification.
+
+Next, choose a narration provider other than Azure Speech. Existing provider code and credentials are unchanged in this release. After configuration, test the public Studio from sign-in through storyboard, narration, rendering, playback and MP4 download.
 
 ## From prototype to the live Studio
 
@@ -791,6 +797,38 @@ The account screens run locally and on the public deployment. Durable storage fo
 
 - This release includes topic-driven animated illustrations, narration-synced motion, storyboard previews, structured bridge measurements, and the Studio improvements documented above.
 - TypeScript, the production build, and all 35 tests passed before the GitHub push. The deployed browser flow and a full narrated MP4 for a newly generated topic are pending verification.
+
+### Gemini storyboard schema recovery
+
+- The general storyboard request uses a smaller response schema. A dedicated request extracts bridge measurements from narration when needed. New non-bridge diagram scenes go through illustration generation, and rejected layouts can retry with rectangles and ellipses.
+- Reproduced Gemini’s schema rejection with the zipper prompt. After the change, live Gemini returned four validated blueprint scenes. A mocked bridge request preserved both exact coin counts. TypeScript, the production build, and all 35 tests passed. Full video export and deployment were outside this check.
+
+### Local motion scene recovery (2026-12-13)
+- Reproduced the hydraulic lift failure with live Gemini. A static drawing remained static on redraw, and a platform near the canvas edge lost its upward motion during fitting.
+- When clamping eliminates motion, try shifting the whole illustration to fit both endpoints. Retry static scenes first, then reveal valid layers in sequence if no usable redraw arrives. The storyboard describes the reveal. Invalid artwork still fails validation.
+- A live rerun returned four validated illustrated scenes. Typecheck, production build and 37 tests passed, including lift geometry and staged reveals. Narration, MP4 playback and deployment remain unverified for this change.
+
+### Local animation library and synchronized lessons (2026-12-13)
+- Added four title-matched lesson families with 16 shots for hydraulic car lifts, the water cycle, DNS and compound interest. Gemini chooses the action or a custom drawing for each scene. Preview and export share SVG graphics, with timing based on the approved speech cue. Preview duration is estimated until narration is recorded.
+- Added nine reusable shapes for custom illustrations. Existing approved storyboards and exports remain unchanged. To use new visuals in an existing project choose Edit video, Create new storyboard, review motion, then approve a new export.
+- Live Gemini checks covered the four subjects, a scoped lift narration revision, and a general gear example. Checked vertical stills for water, DNS and interest. Rendered an isolated narrated hydraulic lift test with a fixed script and Windows voice at artifacts/lift-final-20261213/video.mp4 (75.115 s, 1080 x 1920, 30 fps, H.264/AAC). Inspected frames at 5, 31, 56 and 72 seconds locally. Typecheck, production build, 41 tests and local health check passed.
+- Limits: other titles still use the general illustration path or existing specialist scenes. No full video check for the other topics or listening review. No production deployment.
+
+### Animation review corrections (2026-12-13)
+- Reject unsupported revision shot names and changed motion that would silently inherit an old named animation. Limit Gemini's revision choices to the lesson's own shots and custom.
+- Reserve fixed compound-interest coin stacks for qualitative scenes. Detected numerical examples request a custom drawing. Saved conflicting presets are blocked on approval with revision guidance. Quantity detection is conservative and cannot verify every custom drawing.
+- Changed the input rod and piston travel to preserve the 3:1 displacement ratio and maintain at least nine SVG units of clearance above the opening.
+- Passed typecheck, production build, all 41 tests and whitespace checks. Mocked generation and revision checks covered invalid shots, lowering, and spoken and numeric amounts. Inspected Remotion stills at frames 150 and 1733. No new full MP4, live Gemini call, browser session or deployment for these corrections.
+
+### Cross-scene animation review (2026-12-13)
+- An incidental bridge reference now allows a valid named shot. Paper bridge visuals and resolved measurement diagrams retain their own rendering paths.
+- A quantity in the title or any scene excludes fixed compound-interest stacks across the storyboard. Scoped revisions replace affected preset visuals with custom illustrations while preserving narration. The drawing request includes the whole lesson for balance continuity. Approval rejects stale mixed boards.
+- Reproduced both failures with mocked revisions. Verified that lowering onto a bridge exports the lower shot and that a three-coin deposit reaches the redraw of the three later shots. All 41 tests, typecheck, production build and whitespace checks passed. Custom artwork still needs visual review for numerical accuracy. No live Gemini or new MP4 run for this change.
+
+### Repeated balance revisions (2026-12-13)
+- Saved compound-interest redraws now carry a balance dependency marker. A change to detected amounts refreshes inherited dependent drawings from that scene onward, including older coin illustrations. Existing exports remain unchanged.
+- Detection now checks financial contexts such as currency, coin counts and rates. Ordinary wording like "One important idea is patience" no longer prompts a redraw.
+- Mocked revisions reproduced both failures before the fix. Verified 3/4/4/5 to 6/7/7/8 coins after save and reload, older unmarked stacks, non-coin redraws and unchanged artwork for prose edits. All 42 tests, production build, typecheck and whitespace checks passed. English amount detection is heuristic and generated counts still need visual review. No live Gemini call or MP4 render for this correction.
 
 ## What we’ll build next
 | Order | Milestone | Completion check |

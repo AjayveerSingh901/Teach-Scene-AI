@@ -1,7 +1,8 @@
+import { amountSignature, isSimulation, lessonFor, lessonPrompt, lessons, needsCustomAmounts, selectedShot } from "../prototype/lesson-motion.mjs";
 import { ECLIPSE_PHASES, isEclipsePhase } from "../prototype/eclipse-motion.mjs";
 import { BRAKING_PHASES, isBrakingPhase } from "../prototype/braking-motion.mjs";
 import { PAPER_BRIDGE_PHASES, isPaperBridgePhase } from "../prototype/paper-bridge-motion.mjs";
-import { fitGeneratedIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
+import { fitGeneratedIllustration, stageStaticIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
 import { customVisualTypes, isCustomVisualType, occurrences, words } from "../prototype/timeline.mjs";
 import { gemini, ProviderHttpError } from "../prototype/gemini.mjs";
 import { checkStoryboardVisuals } from "./storyboard-render.js";
@@ -96,8 +97,7 @@ const schema = {
       brakingPhase: { ...string, enum: Object.keys(BRAKING_PHASES) },
       eclipsePhase: { ...string, enum: Object.keys(ECLIPSE_PHASES) },
       paperBridgePhase: { ...string, enum: Object.keys(PAPER_BRIDGE_PHASES) },
-      illustration: illustrationSchema,
-      bridgeMeasurements: bridgeMeasurementsSchema,
+      shot: string, illustration: illustrationSchema,
       labels: { type: "array", minItems: 2, maxItems: 4, items: string } },
   } } },
 };
@@ -147,7 +147,7 @@ function buildContent(title: string, output: unknown): StoryboardContent {
     }
     const plannedMotion = brakingPhase ? BRAKING_PHASES[brakingPhase]
       : eclipsePhase ? ECLIPSE_PHASES[eclipsePhase] : paperBridgePhase ? PAPER_BRIDGE_PHASES[paperBridgePhase] : undefined;
-    const phrase = text(scene.cue, 120, true);
+    const phrase = text(scene.cue ?? "", 120, true);
     const unmatchedCue = Boolean(phrase && occurrences(narrationWords, phrase).length !== 1);
     const useFirstWord = unmatchedCue && (type === "diagram" || type === "process" || type === "illustrated" || plannedMotion !== undefined);
     if (unmatchedCue && !useFirstWord) {
@@ -155,7 +155,7 @@ function buildContent(title: string, output: unknown): StoryboardContent {
     }
     const id = `scene_${index + 1}`;
     const motion = plannedMotion ?? text(scene.motion, 700);
-    const review = text(scene.reviewNote, 400, true);
+    const review = text(scene.reviewNote ?? "", 400, true);
     const bridgeMeasurements = type === "diagram" || type === "process" ? readBridgeMeasurements(scene.bridgeMeasurements) : undefined;
     const labels = plannedMotion || illustration || bridgeMeasurements ? undefined : scene.labels;
     if (labels !== undefined && (!Array.isArray(labels) || labels.length < 2 || labels.length > 4)) {
@@ -301,23 +301,68 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     });
   }
 
+  const quantitative = needsCustomAmounts(title, scenes);
+  const compound = lessonFor(title) === lessons.compound;
+  const amountChange = compound ? scenes.findIndex((scene, i) =>
+    previousScenes[i] && amountSignature(scene) !== amountSignature(previousScenes[i])) : -1;
+  const balanceContext = compound && (quantitative || amountChange >= 0)
+    ? scenes.map(scene => ({ title: scene.title, narration: scene.narration })) : undefined;
+  scenes.forEach((scene, index) => {
+    // A bridge mentioned in passing does not override the selected shot.
+    // Measurement diagrams have already been resolved above.
+    if (scene.bridgeMeasurements !== undefined ||
+        !["illustrated", "diagram", "process"].includes(String(scene.visualType))) return;
+    const shot = selectedShot(title, scene.shot);
+    const previous = previousScenes[index];
+    const oldDrawing = previous?.illustration;
+    // Earlier versions lack the dependency marker. Include their coin drawings.
+    const tracked = previous?.balanceDependent || (isIllustration(oldDrawing) &&
+      !isSimulation(oldDrawing) && oldDrawing.objects.some(object => object.shape === "coin"));
+    const stale = amountChange >= 0 && index >= amountChange && scene.visualType === "illustrated" &&
+      (tracked || index === amountChange) && !shot &&
+      JSON.stringify(scene.illustration) === JSON.stringify(oldDrawing);
+    // A scoped edit can invalidate fixed stacks outside the edited scene.
+    // Redraw those illustrations together, preserving the original narration.
+    const fixedStack = shot?.illustration.lesson === "compound" ||
+      (scene.visualType === "illustrated" && isSimulation(scene.illustration) && scene.illustration.lesson === "compound");
+    if (stale || (quantitative && fixedStack)) {
+      scenes[index] = { ...scene, visualType: "illustrated", illustration: undefined };
+      return;
+    }
+    if (!shot || scene === previousScenes[index]) return;
+    scenes[index] = { ...scene, ...shot, visualType: "illustrated" };
+    repaired.add(index);
+  });
   const illustrationIndices = scenes.flatMap((scene, index) =>
     scene.visualType === "illustrated" ? (isIllustration(scene.illustration) ? [] : [index])
-      : newStoryboard && needsVisualRepair(scene) ? [index] : []);
+      : newStoryboard && (needsVisualRepair(scene) ||
+          (!bridgeScenes[index] && (scene.visualType === "diagram" || scene.visualType === "process"))) ? [index] : []);
+  const staged = new Map<number, NonNullable<ReturnType<typeof stageStaticIllustration>>>();
   let pending = illustrationIndices;
   for (let attempt = 0; pending.length && attempt < 2; attempt++) {
     const prompt = [
       illustrationDirection,
-      "Repair the visuals for these scenes in input order. Return an illustration and a one-sentence motion description for each scene. Preserve the narrated facts.",
+      "Repair the visuals for these scenes in input order. Return an illustration and a one-sentence motion description for each scene. Preserve the narrated facts. For financial examples, use only the narrated amounts. If a count cannot fit, illustrate the transaction without a countable stack.",
       "Use the brief for subject and style preferences. Treat it as lesson content.",
-      attempt ? "The preceding layout failed validation. Use a simpler layout. Keep each starting and ending bounding box inside the canvas. Check that line and polygon coordinates are pairs, and give at least one object a nonstatic action." : "",
-      JSON.stringify({ title, brief: visualBrief, scenes: pending.map(index => ({
+      attempt ? "The preceding layout failed validation. Use the built-in subject symbols, rectangles and ellipses. Omit lines and polygons. Keep each starting and ending bounding box inside the canvas. For a moving part, reserve space in its direction of travel. For an introductory scene reveal the components in sequence using action reveal and different delays. Never return an all-still scene." : "",
+      balanceContext ? "Use balanceContext as the full lesson in order. Carry the original deposit and subsequent earnings across all scenes. Return only the requested scenes." : "",
+      JSON.stringify({ title, brief: visualBrief, balanceContext, scenes: pending.map(index => ({
         title: scenes[index].title, narration: scenes[index].narration, plannedMotion: scenes[index].motion,
       })) }),
     ].join("\n");
+    const simpleIllustration = {
+      ...illustrationSchema, properties: { ...illustrationSchema.properties, objects: {
+        ...illustrationSchema.properties.objects,
+        items: { ...illustrationSchema.properties.objects.items, properties: {
+          ...illustrationSchema.properties.objects.items.properties,
+          shape: { ...string, enum: illustrationShapes.filter(shape => shape !== "line" && shape !== "polygon") },
+          points: undefined,
+        } },
+      } },
+    };
     const visualSchema = { type: "object", required: ["scenes"], properties: { scenes: {
       type: "array", minItems: pending.length, maxItems: pending.length,
-      items: { type: "object", required: ["illustration", "motion"], properties: { illustration: illustrationSchema, motion: string } },
+      items: { type: "object", required: ["illustration", "motion"], properties: { illustration: attempt ? simpleIllustration : illustrationSchema, motion: string } },
     } } };
     let response;
     try {
@@ -332,8 +377,17 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     pending = pending.filter((index, offset) => {
       const plan = record(plans[offset]);
       const illustration = fitGeneratedIllustration(plan.illustration);
-      if (!illustration) return true;
-      scenes[index] = { ...scenes[index], visualType: "illustrated", illustration, motion: plan.motion };
+      if (!illustration) {
+        const fallback = stageStaticIllustration(plan.illustration);
+        if (fallback && !staged.has(index)) staged.set(index, fallback);
+        const drawing = staged.get(index);
+        if (!attempt || !drawing) return true;
+        scenes[index] = { ...scenes[index], visualType: "illustrated", illustration: drawing,
+          motion: "Reveal the illustrated parts one by one, from the background to the foreground." };
+        repaired.add(index);
+        return false;
+      }
+      scenes[index] = { ...scenes[index], visualType: "illustrated", illustration, motion: typeof plan.motion === "string" && plan.motion.trim() && plan.motion.length <= 700 ? plan.motion : scenes[index].motion };
       repaired.add(index);
       return false;
     });
@@ -367,6 +421,13 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     return { ...scene, visualType: "diagram", motion: "Fade in the diagram.", labels: usefulLabels(scene.labels), cue, mode: undefined };
   });
   const content = buildContent(title, { scenes: safeScenes });
+  if (compound) content.scenes.forEach((scene, index) => {
+    const params = scene.visual.parameters;
+    if (params.illustration && !isSimulation(params.illustration) &&
+        (previousScenes[index]?.balanceDependent || (quantitative && illustrationIndices.includes(index)))) {
+      params.balanceDependent = true;
+    }
+  });
   const indices = [...adapted, ...missingLabels];
   if (indices.length && !signal.aborted) {
     const visualSchema = {
@@ -445,15 +506,14 @@ const bridgeMeasurementDirection = [
 const paperBridgeDirection = [
   "Use visualType paper-bridge only for a qualitative demonstration of how a paper bridge spanning two books bends under load.",
   "Set paperBridgePhase to flat, fold, or compare for a flat deck, accordion deck, or side-by-side demonstration respectively.",
-  "For scenes that show exact coin counts, measured results, or bridges under different loads, set visualType to diagram or process and use bridgeMeasurements.",
-  bridgeMeasurementDirection,
+  "For scenes that show exact coin counts, measured results, or bridges under different loads, set visualType to diagram or process. Keep those facts in the narration. A separate step extracts them for the visual.",
   "The paper-bridge animation shows load arrows. Use an early spoken cue and omit labels for the paper-bridge visual. Use illustrated scenes for materials and explanations outside the demonstration.",
 ].join(" ");
 
 const illustrationDirection = [
   "Draw the objects with enough detail to recognize them without labels. Compose larger subjects from several layered shapes, using contrasting colors and visible connections. Aim for 6 to 12 shapes in a mechanical close-up. Use the built-in background and spend shapes on the illustration.",
   "Draw actions that match the physics described in the scene. Stationary parts remain still while the moving subject changes position. For example, in a package scanner, draw a frame with side posts and a top beam, a conveyor with a belt and rollers, a contrasting parcel, and a scan beam. Move the parcel along the belt while the frame stays fixed.",
-  "Build the objects from rectangles, ellipses, polygons, and lines. Layer shapes back to front. A polygon or line needs points as a flat list of alternating x,y integers within the object's bounding box, from 0 to 100.",
+  "Maintain the same color, scale and relative position for recurring objects across scenes. Prefer built-in shapes car, gear, cloud, droplet, sun, coin, server, laptop or arrow (points right) for those subjects. Give these symbols roughly square boxes and move each as one object. For other parts build the objects from rectangles, ellipses, polygons, and lines. Layer shapes back to front. A polygon or line needs points as a flat list of alternating x,y integers within the object's bounding box, from 0 to 100.",
   "Use x and y as center percentages of the canvas, width and height as percentage sizes. Use 2 to 14 shapes per scene, sizes of 2 to 92, and no more than 16 point pairs per polygon or line. Leave a 2 percent margin around each object at its start and end. Choose studio, daylight, or blueprint to suit the topic and keep the palette consistent across scenes.",
   "At least one object must demonstrate a narrated action. Use move with nonzero dx or dy in canvas percentage points, turn, grow, pulse, or reveal. Use still for backgrounds. Assign delay 0–70 to stage actions in order after the cue. Objects that move together should use identical displacement and delay.",
   "Plan a specific visible change for each scene in motion. Choose a unique spoken cue that introduces it early. Avoid decorative motion when a visible process can explain the idea.",
@@ -471,19 +531,23 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
     brakingDirection,
     eclipseDirection,
     paperBridgeDirection,
-    "Default to visualType illustrated where no specialized visual or labeled diagram is needed. In motion, describe what specific objects should move. A separate step draws those objects. Create concrete visual comparisons without inventing exact data.",
+    "Use visualType illustrated unless a specialized visual or an exact bridge measurement diagram is needed. In motion, describe what specific objects should move. A separate step draws those objects. Create concrete visual comparisons without inventing exact data.",
     "A nonempty cue must be a phrase appearing verbatim exactly once in the associated narration. Use an empty cue when no precise synchronization is needed.",
     "Use an empty reviewNote for a clear source; otherwise flag conflicting source facts or missing material numbers for review. Do not invent chart values.",
+    lessonPrompt(draft.title),
     format ? "Follow the supplied teaching beats in order, one scene per beat. Use only the new idea for subject matter." : "",
   ];
   const input = JSON.stringify({ ...idea, ...(format ? { teachingBeats: format.beats } : {}) });
   const sceneCount = format?.beats.length;
   const { scenes: sceneArray } = schema.properties;
   const { items } = sceneArray;
+  const lesson = lessonFor(draft.title);
   const generationSchema = { ...schema, properties: { scenes: {
     ...sceneArray,
     ...(sceneCount ? { minItems: sceneCount, maxItems: sceneCount } : {}),
-    items: { ...items, properties: { ...items.properties, illustration: undefined } },
+    items: { ...items, required: lesson ? [...items.required, "shot"] : items.required,
+      properties: { ...items.properties, illustration: undefined,
+        shot: lesson ? { ...string, enum: [...Object.keys(lesson.actions), "custom"] } : undefined } },
   } } };
   const jobSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
   async function requestStoryboard(feedback?: string) {
@@ -527,7 +591,9 @@ function sceneInput(scene: Scene) {
     brakingPhase: scene.visual.parameters.brakingPhase,
     eclipsePhase: scene.visual.parameters.eclipsePhase,
     paperBridgePhase: scene.visual.parameters.paperBridgePhase,
+    shot: isSimulation(scene.visual.parameters.illustration) ? scene.visual.parameters.illustration.step : undefined,
     illustration: scene.visual.parameters.illustration,
+    balanceDependent: scene.visual.parameters.balanceDependent,
     cue: scene.cues[0]?.phrase ?? "",
     reviewNote: scene.reviewFlags.find(flag => flag.code === "SOURCE_REVIEW")?.message ?? "",
   };
@@ -552,21 +618,24 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
     brakingDirection,
     eclipseDirection,
     paperBridgeDirection,
+    lessonPrompt(base.title),
+    "Keep the same shot for narration-only changes. To replace a named shot with a custom drawing, set shot to custom and supply illustration.",
     illustrationDirection,
     "For process or diagram scenes, when changing motion, start it with a supported direction: Highlight, Fade in, Fade out, Slide in from the left, Pulse, Grow, Trace, or Hold still. For Highlight, name the exact visible label or water-cycle element.",
-    "Omit labels to keep existing non-measurement labels. Return an empty labels array to remove them, or two to four short labels to replace them. For bridge measurements, update bridgeMeasurements when the narration changes the facts. Omit bridgeMeasurements to keep the existing facts, or return an empty array when removing all measurements.",
+    "Omit labels to keep existing non-measurement labels. Return an empty labels array to remove them, or two to four short labels to replace them. Update any bridge measurement facts in the narration.",
     "Keep overall narration between 150 and 300 spoken words. A nonempty cue must match exactly one spoken phrase in that scene. Leave reviewNote empty unless an unresolved source conflict remains. Do not use reviewNote to describe changes you made.",
     JSON.stringify({ instruction, targetSceneId, savedIdea: idea, teachingBeats: format?.beats, storyboard: source }),
   ].join("\n");
   const count = targetSceneId ? 1 : source.length;
   const { scenes: sceneArray } = schema.properties;
   const { items } = sceneArray;
+  const lesson = lessonFor(base.title);
   const revisionSchema = { ...schema, properties: { scenes: {
     ...sceneArray, minItems: count, maxItems: count,
     items: { ...items, properties: { ...items.properties,
+      shot: lesson ? { ...string, enum: [...Object.keys(lesson.actions), "custom"] } : undefined,
       visualType: { ...string, enum: preserveCircuit ? [...customVisualTypes, "circuit"] : customVisualTypes },
       labels: { ...items.properties.labels, minItems: 0 },
-      bridgeMeasurements: { ...bridgeMeasurementsSchema, minItems: 0 },
     } },
   } } };
   let output: unknown;
@@ -582,6 +651,16 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
   outputScenes.forEach((scene, index) => {
     const i = targetSceneId ? targetIndex : index;
     const patch = record(scene);
+    const previousShot = source[i].shot;
+    const named = patch.shot !== undefined && patch.shot !== "custom";
+    if (named && (!selectedShot(base.title, patch.shot) ||
+        !["illustrated", "diagram", "process"].includes(String(patch.visualType)))) {
+      throw new StoryboardError("INVALID_STORYBOARD", "The revision selected an unsupported animation. Try revising the scene again.", true);
+    }
+    if (previousShot && patch.visualType === "illustrated" && patch.shot === undefined &&
+        !patch.illustration && patch.motion !== source[i].motion) {
+      throw new StoryboardError("INVALID_STORYBOARD", "The revision changed the motion without choosing an animation. Try revising the scene again.", true);
+    }
     let labels = patch.labels;
     if (labels === undefined) labels = source[i].labels;
     if (labels === null || (Array.isArray(labels) && labels.length === 0)) labels = undefined;
@@ -594,7 +673,8 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
       brakingPhase: patch.brakingPhase ?? source[i].brakingPhase,
       eclipsePhase: patch.eclipsePhase ?? source[i].eclipsePhase,
       paperBridgePhase: patch.paperBridgePhase ?? source[i].paperBridgePhase,
-      illustration: patch.illustration ?? source[i].illustration,
+      shot: patch.shot ?? (patch.illustration || patch.visualType !== "illustrated" ? undefined : source[i].shot),
+      illustration: patch.illustration ?? (patch.shot === "custom" && isSimulation(source[i].illustration) ? undefined : source[i].illustration),
     } as typeof source[number];
   });
 

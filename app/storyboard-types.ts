@@ -20,6 +20,7 @@ export type Scene = {
       brakingPhase?: keyof typeof BRAKING_PHASES;
       eclipsePhase?: keyof typeof ECLIPSE_PHASES;
       illustration?: Illustration;
+      balanceDependent?: boolean;
       paperBridgePhase?: keyof typeof PAPER_BRIDGE_PHASES;
     };
   };
