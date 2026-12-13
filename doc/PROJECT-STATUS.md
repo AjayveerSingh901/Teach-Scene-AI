@@ -846,6 +846,11 @@ The account screens run locally and on the public deployment. Durable storage fo
 - Browser QA used a disposable MongoDB replica set, a prepared storyboard and disk storage. The direct model download was too slow for the initial test, so the completed run used a local mirror of the same model and voice files. Heart preview decoded successfully. Refresh after two sentences resumed upload and all 15 sentences reached the renderer. The job succeeded and cleared the staged audio. ffprobe confirmed 69.85 seconds of 1080 × 1920 H.264 video at 30 fps with AAC audio. Typechecking, production build and all 45 tests passed.
 - Pending before production sign-off — test the Docker build, first download over the public network, Render memory on the 512 MB instance, private S3 playback and download. No production settings were changed.
 
+### Atlas render queue after browser narration (13 December 2026)
+- Reproduced repeated queue errors on a disposable MongoDB replica set. Browser narration already sets the project to rendering. A matching update can leave that value unchanged, so the worker now checks matchedCount against both the project ID and active render ID. Logs distinguish a missing claim from database error types.
+- Verified a superseded claim rolls back. After restoring the matching claim, the same queued job reached MP4 rendering on attempt one without resubmission. Cancelled the synthetic audio test there and verified cleanup. TypeScript, production build and all 47 tests passed.
+- Still pending on Render — confirm the original job advances after deployment and verify the finished MP4. This local queue check did not measure hosted encoding speed.
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |

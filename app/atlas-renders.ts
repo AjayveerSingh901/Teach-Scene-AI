@@ -1,3 +1,4 @@
+import { markProjectRendering, MissingRenderClaim } from "./atlas-render-claim.mjs";
 import { speechChunks } from "../prototype/kokoro.mjs";
 import { browserTrack } from "../prototype/providers.mjs";
 import { fork } from "node:child_process";
@@ -242,7 +243,12 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     let poll: Promise<void> | undefined;
     let current: { row: Job; token: string; controller: AbortController; progress: Progress; done: Promise<void> } | undefined;
     const timer = setInterval(() => {
-      if (!poll) poll = tick().catch(() => console.error("Atlas render worker could not update its queue.")).finally(() => { poll = undefined; });
+      if (!poll) poll = tick().catch((error: unknown) => {
+        // Keep database messages and connection details out of hosted logs.
+        const reason = error instanceof MissingRenderClaim ? error.message
+          : error instanceof Error ? error.name : "Unknown error";
+        console.error("Atlas render worker could not update its queue.", reason);
+      }).finally(() => { poll = undefined; });
     }, 750);
 
     async function tick() {
@@ -264,9 +270,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           $set: { "job.status": "running", "job.stage": "narrating", claimToken: token, leaseUntilMs: Date.now() + leaseMs },
         }, { sort: { approvedAtMs: 1, _id: 1 }, returnDocument: "after", session });
         if (next) {
-          const started = await projects.updateOne({ _id: next.job.projectId, activeRenderId: next._id },
-            { $set: { displayStage: "rendering" } }, { session });
-          if (!started.modifiedCount) throw new Error("Queued render is missing its project claim.");
+          await markProjectRendering(projects, next.job.projectId, next._id, session);
         }
         return next;
       }));
