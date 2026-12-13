@@ -742,6 +742,7 @@ h1 {
   min-width: 145px; min-height: 40px; max-width: 100%; padding-inline: 10px;
   color: inherit; background: #1d1827; border: 1px solid #554567; border-radius: 8px; font: inherit;
 }
+.board-voice-picker-controls small { order: 2; flex-basis: 100%; line-height: 1.5; }
 .board-voice-picker-controls .button { min-height: 40px; }
 .board-voice-picker-error { flex-basis: 100%; color: #ffb8ae; }
 .board-render-progress { display: flex; gap: 8px; flex-wrap: wrap; align-items: start; }

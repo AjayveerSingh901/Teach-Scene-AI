@@ -36,6 +36,8 @@ await Promise.all([
 ]);
 
 const staticFiles = [
+  ["app/kokoro-worker.js", "assets/kokoro-worker.js"],
+  ["node_modules/kokoro-js/dist/kokoro.web.js", "assets/kokoro.web.js"],
   ["app/auth.js", "assets/auth.js"],
   ["app/sign-in.html", "sign-in.html"],
   ["app/sign-up.html", "sign-up.html"],

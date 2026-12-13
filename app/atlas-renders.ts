@@ -1,3 +1,5 @@
+import { speechChunks } from "../prototype/kokoro.mjs";
+import { browserTrack } from "../prototype/providers.mjs";
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -6,7 +8,6 @@ import { join } from "node:path";
 import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
 import { atlasMedia } from "./atlas-media.js";
 import type { AtlasProjectHead } from "./atlas-workspace.js";
-import { studioSpeechConfig } from "../prototype/providers.mjs";
 import { narrationOptions, narrationSettings, type NarrationSettings } from "./narration-voices.js";
 import { failedNarration, renderInput, replacementNarration, type RenderWorkerReport } from "./render-store.js";
 import { narrationLabel, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
@@ -14,6 +15,7 @@ import { StoryboardError } from "./storyboard-generator.js";
 import type { atlasStoryboards } from "./atlas-storyboards.js";
 
 type Job = { _id: string; job: RenderJob; sequence: number; approvedAtMs: number;
+  audio?: Buffer[]; nextChunk?: number; audioBytes?: number;
   narration: NarrationSettings | null; claimToken?: string; leaseUntilMs?: number };
 type SavedVideo = { _id: string; video: VideoVersion; sequence: number; fileKey: string; sha256: string; storage: "disk" | "s3" };
 type Action = "approve" | "rerender" | "cancel" | "retry";
@@ -24,9 +26,19 @@ const interrupted: Failure = { code: "RENDER_INTERRUPTED", message: "Rendering w
 const cancelled: Failure = { code: "RENDER_CANCELLED", message: "Rendering was cancelled. Your storyboard is still saved.", retryable: true };
 const failed: Failure = { code: "RENDER_FAILED", message: "The video did not finish. Your approved storyboard is still available.", retryable: true };
 const leaseMs = 30_000;
+const speechLeaseMs = 30 * 60 * 1000;
+
+// While the browser owns narration, use the existing lease and cancellation paths.
+function prepareBrowser(job: RenderJob, voice: NarrationSettings | null) {
+  if (voice?.speechProvider !== "browser") return {};
+  job.browserVoice = voice.voiceModel;
+  job.status = "running";
+  job.stage = "narrating";
+  return { claimToken: randomUUID(), leaseUntilMs: Date.now() + speechLeaseMs, nextChunk: 0, audioBytes: 0 };
+}
 
 function runRenderer(input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
-    signal: AbortSignal, progress: (value: Progress) => void) {
+    signal: AbortSignal, progress: (value: Progress) => void, browserTracks?: Awaited<ReturnType<typeof browserTrack>>[]) {
   signal.throwIfAborted();
   return new Promise<RenderWorkerReport>((resolve, reject) => {
     const child = fork(new URL("../prototype/render-worker.mjs", import.meta.url), [], {
@@ -50,7 +62,7 @@ function runRenderer(input: ReturnType<typeof renderInput>, narration: Narration
       if (signal.aborted) reject(signal.reason);
       else resolve(terminal ?? { failed: true });
     });
-    child.send({ storyboard: input, narration, directory }, error => { if (error) child.kill(); });
+    child.send({ storyboard: input, narration, directory, browserTracks }, error => { if (error) child.kill(); });
   });
 }
 
@@ -77,7 +89,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
   }
 
   async function get(id: string, session?: ClientSession) {
-    return (await jobs.findOne({ _id: id }, { session }))?.job;
+    return (await jobs.findOne({ _id: id }, { session, projection: { job: 1 } }))?.job;
   }
 
   async function getVideo(id: string, session?: ClientSession) {
@@ -119,16 +131,16 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
   async function queue(project: AtlasProjectHead, storyboardId: string, voicePreset: VoicePreset,
       narration: NarrationSettings | null, session: ClientSession, sourceVideoId?: string) {
     if (project.activeRenderId) throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish.");
-    if (voicePreset === "windows" ? process.platform !== "win32" : !narration || !studioSpeechConfig(narration)) {
-      throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
+    if (!narration || narration.speechProvider !== "browser") {
+      throw new StoryboardError("NARRATION_UNAVAILABLE", "Revise the storyboard and choose a Kokoro narrator to create a new export.");
     }
     const id = randomUUID();
     const job: RenderJob = { id, projectId: project._id, type: "render", attempt: 1, status: "queued", stage: "queued",
       progressPercent: null, input: { storyboardVersionId: storyboardId, voicePreset,
         ...(narration?.label ? { voiceLabel: narration.label } : {}),
         ...(sourceVideoId ? { sourceVideoVersionId: sourceVideoId } : {}) }, result: null, failure: null };
-    await jobs.insertOne({ _id: id, job, sequence: project.renderSequence!, approvedAtMs: Date.now(), narration }, { session });
-    await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, latestRenderId: id, displayStage: "queued" } }, { session });
+    await jobs.insertOne({ _id: id, job, sequence: project.renderSequence!, approvedAtMs: Date.now(), narration, ...prepareBrowser(job, narration) }, { session });
+    await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, latestRenderId: id, displayStage: job.browserVoice ? "rendering" : "queued" } }, { session });
     return job;
   }
 
@@ -170,7 +182,8 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     const existing = await get(id);
     if (!existing) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
     return change(existing.projectId, ownerId, action, id, key, { attempt, voicePreset }, async (project, session) => {
-      const job = await get(id, session);
+      const stored = await jobs.findOne({ _id: id }, { session, projection: { job: 1, narration: 1 } });
+      const job = stored?.job;
       if (!job) throw new StoryboardError("JOB_NOT_FOUND", "This render could not be found.");
       if (action === "cancel") {
         if (job.attempt !== attempt || (project.activeRenderId !== id && job.failure?.code !== cancelled.code)) {
@@ -178,7 +191,8 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         }
         if (job.failure?.code === cancelled.code) return job;
         const result: RenderJob = { ...job, status: "failed", progressPercent: null, failure: cancelled };
-        await jobs.updateOne({ _id: id }, { $set: { job: result }, $unset: { leaseUntilMs: "", claimToken: "" } }, { session });
+        delete result.browserVoice;
+        await jobs.updateOne({ _id: id }, { $set: { job: result }, $unset: { leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "" } }, { session });
         await projects.updateOne({ _id: project._id }, project.latestVideoId
           ? { $unset: { activeRenderId: "" }, $set: { displayStage: "ready" } }
           : { $unset: { activeRenderId: "", displayStage: "" } }, { session });
@@ -193,8 +207,11 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         update.narration = replacementNarration(job, voicePreset);
         result.input = { ...job.input, voicePreset, voiceLabel: update.narration?.label ?? narrationLabel(voicePreset) };
       }
-      await jobs.updateOne({ _id: id }, { $set: update }, { session });
-      await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, displayStage: "queued" } }, { session });
+      delete result.browserVoice;
+      const voice = voicePreset ? update.narration : stored.narration;
+      if (voice?.speechProvider !== "browser") throw new StoryboardError("NARRATION_UNAVAILABLE", "Change narrator to a Kokoro voice or revise the storyboard to create a new export.");
+      await jobs.updateOne({ _id: id }, { $set: { ...update, ...prepareBrowser(result, voice ?? null) } }, { session });
+      await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, displayStage: result.browserVoice ? "rendering" : "queued" } }, { session });
       return result;
     });
   }
@@ -207,7 +224,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         : { "job.status": "failed", "job.progressPercent": null, "job.failure": outcome.failure };
       const changed = await jobs.updateOne({ _id: row._id, "job.status": "running", claimToken: token,
         ...(expiredAt === undefined ? {} : { leaseUntilMs: { $lte: expiredAt } }) },
-      { $set: update, $unset: { leaseUntilMs: "", claimToken: "" } }, { session });
+      { $set: update, $unset: { leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "", "job.browserVoice": "" } }, { session });
       if (!changed.modifiedCount) return false;
       if ("video" in outcome) await videos.insertOne(outcome.video, { session });
       const released = await projects.updateOne({ _id: row.job.projectId, activeRenderId: row._id }, {
@@ -238,7 +255,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         if (!claim.matchedCount) controller.abort();
         return;
       }
-      const expired = await jobs.findOne({ "job.status": "running", leaseUntilMs: { $lte: now } });
+      const expired = await jobs.findOne({ "job.status": "running", leaseUntilMs: { $lte: now } }, { projection: { job: 1, claimToken: 1 } });
       if (expired?.claimToken) await finish(expired, expired.claimToken, { failure: interrupted }, now);
       if (stopped) return;
       const token = randomUUID();
@@ -271,7 +288,17 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         const board = await storyboards.getVersion(row.job.input.storyboardVersionId);
         if (!board || board.projectId !== row.job.projectId) throw new Error("Approved storyboard unavailable.");
         directory = await mkdtemp(join(tmpdir(), "teachscene-atlas-render-"));
-        const report = await runRenderer(renderInput(board), row.narration, directory, signal, progress);
+        const input = renderInput(board);
+        const tracks = [];
+        if (row.narration?.speechProvider === "browser") {
+          const parts = row.audio ?? [];
+          for (const scene of input.scenes) {
+            tracks.push(await browserTrack(scene, parts, directory, signal));
+          }
+          if (parts.length) throw new Error("Unexpected audio.");
+          delete row.audio;
+        }
+        const report = await runRenderer(input, row.narration, directory, signal, progress, tracks.length ? tracks : undefined);
         const info = report.ready;
         if (!info) {
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
@@ -318,6 +345,39 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     };
   }
 
-  return { initialize, start, get, getVideo, listVideos, enqueue, enqueueRerender, updateAttempt, media, mediaRoot: media.root,
-    listJobs: async (ids: string[]) => new Map((ids.length ? await jobs.find({ _id: { $in: ids } }).toArray() : []).map(row => [row._id, row.job])) };
+  async function speech(job: RenderJob, attempt: number, upload?: { index: number; pcm: Buffer }) {
+    const filter = { _id: job.id, "job.attempt": attempt, "job.status": "running" as const,
+      "job.browserVoice": job.browserVoice };
+    if (!job.browserVoice || job.attempt !== attempt || job.status !== "running") return;
+    const row = await jobs.findOne(filter, { projection: { nextChunk: 1, audioBytes: 1 } });
+    if (row?.nextChunk === undefined) return;
+    const board = await storyboards.getVersion(job.input.storyboardVersionId);
+    if (!board || board.projectId !== job.projectId) return;
+    const chunks = board.scenes.flatMap(scene => speechChunks(scene.narration));
+    if (!upload) return { voice: job.browserVoice, chunks, next: row.nextChunk };
+    const {index, pcm} = upload;
+    if (index < row.nextChunk) return { accepted: true };
+    if (index !== row.nextChunk || index >= chunks.length) return;
+    const total = (row.audioBytes ?? 0) + pcm.length;
+    const last = index + 1 === chunks.length;
+    if (total > 120 * 48000) {
+      const active = await jobs.findOne({...filter, nextChunk: index}, {projection: {job: 1, claimToken: 1}});
+      if (active?.claimToken) await finish(active, active.claimToken, {failure: {
+        code: "NARRATION_DURATION_OUT_OF_RANGE", message: "Narration exceeded 120 seconds. Shorten your storyboard.", retryable: false,
+      }});
+      return;
+    }
+    const changed = await jobs.updateOne({...filter, nextChunk: index}, {
+      $push: { audio: pcm },
+      ...(last ? {
+        $set: { "job.status": "queued" as const, "job.stage": "queued" as const, "job.progressPercent": null },
+        $unset: { "job.browserVoice": "" as const, nextChunk: "" as const, audioBytes: "" as const, leaseUntilMs: "" as const, claimToken: "" as const },
+      } : { $set: { nextChunk: index + 1, audioBytes: total, leaseUntilMs: Date.now() + speechLeaseMs,
+        "job.progressPercent": Math.floor(100 * (index + 1) / chunks.length) } }),
+    });
+    return changed.modifiedCount ? { accepted: true } : undefined;
+  }
+
+  return { initialize, speech, start, get, getVideo, listVideos, enqueue, enqueueRerender, updateAttempt, media, mediaRoot: media.root,
+    listJobs: async (ids: string[]) => new Map((ids.length ? await jobs.find({ _id: { $in: ids } }, {projection: {job: 1}}).toArray() : []).map(row => [row._id, row.job])) };
 }

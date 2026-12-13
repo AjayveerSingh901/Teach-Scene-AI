@@ -830,10 +830,26 @@ The account screens run locally and on the public deployment. Durable storage fo
 - Detection now checks financial contexts such as currency, coin counts and rates. Ordinary wording like "One important idea is patience" no longer prompts a redraw.
 - Mocked revisions reproduced both failures before the fix. Verified 3/4/4/5 to 6/7/7/8 coins after save and reload, older unmarked stacks, non-coin redraws and unchanged artwork for prose edits. All 42 tests, production build, typecheck and whitespace checks passed. English amount detection is heuristic and generated counts still need visual review. No live Gemini call or MP4 render for this correction.
 
+### Local Kokoro narration (13 December 2026)
+- Installed kokoro-js 1.2.1 and the quantized Kokoro-82M v1.0 ONNX model in ignored artifacts/kokoro. Set TEACHSCENE_LOCAL_KOKORO=true in the local .env only. Local SQLite Studio offers five female and five male US/UK voices plus Windows narrator. Heart is the default. The picker, Listen samples and render worker use the selected model voice. Hosted and Atlas catalogs are unchanged.
+- Reinstall from the repository root with `npm.cmd install --prefix artifacts/kokoro kokoro-js@1.2.1`, then run the following once from artifacts/kokoro to populate the cache. Runtime disables remote model loading.
+  ```powershell
+  node --input-type=module -e "import {KokoroTTS} from 'kokoro-js'; await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'cpu'})"
+  ```
+- Verified typecheck, build and 44 tests. All ten previews produced nonempty WAV audio. An isolated authenticated Studio returned 11 choices and HTTP 200 audio/wav for Heart. Four water-cycle scenes with Heart passed timeline validation (60.2 seconds, 21 captions). Port 3000 restarted healthy.
+- Word times within each sentence or long sentence chunk are estimated from its measured audio length. Manual listening, motion sync review and a full MP4 render remain pending. CPU synthesis can take longer than playback. No production deployment.
+
+### Browser Kokoro narration for Atlas (13 December 2026)
+- Implemented locally. In Atlas mode the picker offers ten Kokoro voices. Listen and narration run in a browser worker without a speech API key. The existing SQLite setup continues to use local Node Kokoro.
+- Keep the project open during speech generation. The first load downloads the model (about 92 MB) and WebAssembly runtime. Reopening the project can resume at the first missing sentence within the 30-minute inactivity window. After upload the server times captions against measured audio lengths and renders the MP4. Hosted rendering uses one concurrent frame to limit memory use.
+- Isolated local checks covered account access, origin checks, malformed uploads, duplicate delivery, cancellation and a stale attempt after retry. The server checks audio size and order but cannot verify the words spoken in browser-supplied audio.
+- Browser QA used a disposable MongoDB replica set, a prepared storyboard and disk storage. The direct model download was too slow for the initial test, so the completed run used a local mirror of the same model and voice files. Heart preview decoded successfully. Refresh after two sentences resumed upload and all 15 sentences reached the renderer. The job succeeded and cleared the staged audio. ffprobe confirmed 69.85 seconds of 1080 × 1920 H.264 video at 30 fps with AAC audio. Typechecking, production build and all 45 tests passed.
+- Pending before production sign-off — test the Docker build, first download over the public network, Render memory on the 512 MB instance, private S3 playback and download. No production settings were changed.
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |
 | 1 | Production MongoDB Atlas, verified | A disposable account and project survived a Render restart. A second account received 404 for the owner’s project. |
-| 2 | Private S3 and production rendering | Connect a private, versioned bucket. Configure Gemini and a narration provider on Render. From the public Studio, create and revise a storyboard, pick a voice, render a video, play and download the same verified MP4, and confirm it remains available after a restart. |
+| 2 | Private S3 and production rendering | Verify the private versioned bucket and browser Kokoro narration on Render. From the public Studio, create and revise a storyboard, pick a voice, render a video, play and download the same verified MP4, and confirm it remains available after a restart. |
 | 3 | Live Instagram verification | Register the production HTTPS callback in Meta. Connect the tester account, publish one controlled Reel, and check the selected export, post caption, AI disclosure, sharing history, and reconnect behavior. |
 | 4 | Publishing schedules | Add schedule, reschedule, and cancel actions after the live Reel succeeds. Verify time-zone handling and that a worker restart cannot publish the same scheduled post twice. |

@@ -1,3 +1,4 @@
+import { browserSample } from "./browser-speech.js";
 import { useEffect, useRef, useState } from "react";
 import { LibraryIcon } from "./library-icons.js";
 import type { NarrationOptions, VoicePreset } from "./render-types.js";
@@ -42,20 +43,27 @@ export function NarrationPicker({ value, onChange, disabled, excludedVoice }: {
       }}>
         {options.voices.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
       </select>
-      {choice.previewUrl && <NarrationSample key={choice.id} url={choice.previewUrl} label={choice.label} disabled={disabled} />}
+      {choice.browserVoice && <small>Generated on this device. First use downloads a voice model (about 92 MB) plus runtime files.</small>}
+      {(choice.previewUrl || choice.browserVoice) && <NarrationSample voice={choice.browserVoice} key={choice.id} url={choice.previewUrl} label={choice.label} disabled={disabled} />}
     </div>}
   </div>;
 }
 
-function NarrationSample({ url, label, disabled }: { url: string; label: string; disabled: boolean }) {
+function NarrationSample({ url, label, disabled, voice }: { voice?: string; url: string | null; label: string; disabled: boolean }) {
+  const pending = useRef<AbortController | null>(null);
+  const [loading, setLoading] = useState("Loading…");
   const player = useRef<HTMLAudioElement>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "playing" | "error">("idle");
   useEffect(() => {
     const audio = player.current;
-    return () => audio?.pause();
+    return () => {
+      pending.current?.abort();
+      audio?.pause();
+      if (audio?.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+    };
   }, []);
 
-  function toggle() {
+  async function toggle() {
     const audio = player.current;
     if (!audio) return;
     if (status === "playing") {
@@ -64,7 +72,19 @@ function NarrationSample({ url, label, disabled }: { url: string; label: string;
       return;
     }
     setStatus("loading");
-    if (!audio.getAttribute("src") || audio.error) audio.src = url;
+    if (voice && (!audio.src || audio.error)) {
+      const controller = new AbortController();
+      pending.current = controller;
+      try {
+        const sample = await browserSample(voice, controller.signal, setLoading);
+        if (controller.signal.aborted) return;
+        if (audio.src.startsWith("blob:")) URL.revokeObjectURL(audio.src);
+        audio.src = URL.createObjectURL(sample);
+      } catch {
+        if (!controller.signal.aborted) setStatus("error");
+        return;
+      }
+    } else if (url && (!audio.src || audio.error)) audio.src = url;
     void audio.play().catch(error => {
       if (error instanceof Error && error.name === "AbortError") return;
       setStatus("error");
@@ -76,8 +96,8 @@ function NarrationSample({ url, label, disabled }: { url: string; label: string;
     <button className="button" type="button" aria-label={status === "playing" ? "Stop " + label + " sample" : "Listen to " + label}
       disabled={disabled || status === "loading"} onClick={toggle}>
       <LibraryIcon name={status === "playing" ? "pause" : "play"} />
-      {status === "playing" ? "Stop" : status === "loading" ? "Loading…" : "Listen"}
+      {status === "playing" ? "Stop" : status === "loading" ? loading : "Listen"}
     </button>
-    {status === "error" && <span className="board-voice-picker-error" role="alert">Couldn’t play this sample. Check the narration provider’s access and try again.</span>}
+    {status === "error" && <span className="board-voice-picker-error" role="alert">Couldn’t play this sample. Check your connection and try again.</span>}
   </>;
 }

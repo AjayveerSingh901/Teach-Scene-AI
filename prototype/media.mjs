@@ -107,7 +107,7 @@ export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserE
   const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal});
   await renderMedia({
     serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
-    outputLocation: file, browserExecutable, concurrency: 4, onProgress, cancelSignal,
+    outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, onProgress, cancelSignal,
   });
   return serveUrl;
 }

@@ -1,6 +1,7 @@
+import {kokoroEnabled, kokoroVoices, synthesizeKokoro, speechChunks, estimateMarks} from './kokoro.mjs';
 import {gemini, request} from './gemini.mjs';
 import {execFile} from 'node:child_process';
-import {readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
@@ -136,10 +137,14 @@ async function synthesizeElevenLabs(config, narration, signal) {
 }
 
 /**
- * @param {{speechProvider: 'azure', voiceModel: string} |
+ * @param {{speechProvider: 'browser', voiceModel: string} |
+ *   {speechProvider: 'kokoro', voiceModel: string} |
+ *   {speechProvider: 'azure', voiceModel: string} |
  *   {speechProvider?: 'elevenlabs', voiceId: string, voiceModel: string}} settings
  */
 export function studioSpeechConfig(settings) {
+  if (settings.speechProvider === 'browser') return null;
+  if (settings.speechProvider === 'kokoro') return kokoroEnabled() && kokoroVoices.includes(settings.voiceModel) ? settings : null;
   if (settings.speechProvider === 'azure') {
     const credentials = azureCredentials();
     return credentials ? {...settings, ...credentials} : null;
@@ -149,6 +154,7 @@ export function studioSpeechConfig(settings) {
 }
 
 export async function previewNarration(config, narration, signal) {
+  if (config.speechProvider === 'kokoro') return wrapWav((await synthesizeKokoro(config.voiceModel, narration, signal)).pcm);
   if (config.speechProvider === 'azure') return (await synthesizeAzure(config, narration, signal)).audio;
   return (await synthesizeElevenLabs(config, narration, signal)).wav;
 }
@@ -175,6 +181,25 @@ async function speakLocal(narration, outputFile, inputsDir, id, signal) {
   ));
 }
 
+// Construct WAV headers and timings on the server using only the approved text.
+export async function browserTrack(scene, parts, directory, signal) {
+  const pcm = [];
+  const marks = [];
+  let bytes = 0;
+  for (const chunk of speechChunks(scene.narration)) {
+    const part = parts.shift();
+    if (!Buffer.isBuffer(part) || !part.length || part.length % 2) throw new Error('Missing browser narration.');
+    marks.push(...estimateMarks(chunk, bytes / 48, part.length / 48));
+    pcm.push(part);
+    bytes += part.length;
+  }
+  const asset = scene.id + '.wav';
+  const audio = join(directory, 'audio');
+  await mkdir(audio, {recursive: true});
+  await writeFile(join(audio, asset), wrapWav(Buffer.concat(pcm)), {signal});
+  return {asset, durationMs: bytes / 48, alignment: captionsFromApprovedText(scene.narration, marks)};
+}
+
 export async function narrateScene(scene, id, assetsDir, inputsDir, config, signal) {
   signal?.throwIfAborted();
   const asset = id + '.wav';
@@ -182,6 +207,10 @@ export async function narrateScene(scene, id, assetsDir, inputsDir, config, sign
   let marks;
   if (!config) {
     marks = await speakLocal(scene.narration, outputFile, inputsDir, id, signal);
+  } else if (config.speechProvider === 'kokoro') {
+    const result = await synthesizeKokoro(config.voiceModel, scene.narration, signal);
+    await writeFile(outputFile, wrapWav(result.pcm), {signal});
+    marks = result.marks;
   } else if (config.speechProvider === 'azure') {
     marks = await speakAzure(config, scene.narration, outputFile, signal);
   } else {

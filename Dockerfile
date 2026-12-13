@@ -9,7 +9,7 @@ RUN chown node:node .
 USER node
 
 COPY --chown=node:node package.json package-lock.json ./
-RUN npm ci
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 
 COPY --chown=node:node tsconfig.json ./
 COPY --chown=node:node app ./app

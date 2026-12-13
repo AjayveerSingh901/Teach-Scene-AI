@@ -10,7 +10,7 @@ function isLegacyVoice(preset: string): preset is keyof typeof voiceLabels {
 }
 export type NarrationOptions = {
   defaultVoice: VoicePreset | null;
-  voices: { id: VoicePreset; label: string; previewUrl: string | null }[];
+  voices: { id: VoicePreset; label: string; browserVoice?: string; previewUrl: string | null }[];
 };
 
 export function isVoicePreset(value: unknown): value is VoicePreset {
@@ -38,6 +38,7 @@ export type RenderJob = {
   attempt: number;
   status: "queued" | "running" | "succeeded" | "failed";
   stage: RenderStage;
+  browserVoice?: string;
   progressPercent: number | null;
   input: { storyboardVersionId: string; voicePreset: VoicePreset; voiceLabel?: string; baseVideoVersionId?: string; sourceVideoVersionId?: string };
   result: { videoVersionId: string; becameLatestReady: boolean } | null;

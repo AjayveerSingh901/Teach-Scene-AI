@@ -35,7 +35,7 @@ process.on('message', message => {
 });
 process.on('disconnect', () => { if (!finished) process.exit(1); });
 
-process.once('message', async ({storyboard, caption, directory, narration}) => {
+process.once('message', async ({storyboard, caption, directory, narration, browserTracks}) => {
   const report = (message) => process.send(message);
   let stage = caption ? 'timing' : 'narrating';
   let narrating = false;
@@ -57,6 +57,10 @@ process.once('message', async ({storyboard, caption, directory, narration}) => {
       timeline = applyCaptionEdits(source.timeline, caption.edits);
       patches = captionPatches(source.timeline, timeline);
       baseVideo = source.videoPath;
+    } else if (narration?.speechProvider === 'browser') {
+      stage = 'timing';
+      progress();
+      timeline = buildTimeline(storyboard, browserTracks);
     } else {
       validateStoryboard(storyboard);
       const inputs = join(directory, 'inputs');

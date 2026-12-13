@@ -147,6 +147,40 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
     }
 
     try {
+      const speech = /^\/api\/v1\/jobs\/([^/]+)\/speech\/(\d+)(?:\/(\d+))?$/.exec(url.pathname);
+      if (speech && !("planning" in store)) {
+        const [, id, attempt, index] = speech;
+        const job = projectIdPattern.test(id) ? await store.renders.get(id) : undefined;
+        if (!job || !await store.owns(job.projectId, accountId)) {
+          request.resume();
+          throw new RequestError(404, "JOB_NOT_FOUND", "This render could not be found.");
+        }
+        let upload;
+        if (index !== undefined && request.method === "POST") {
+          if (request.headers.origin !== url.origin || request.headers["content-type"] !== "application/octet-stream") {
+            request.resume();
+            throw new RequestError(403, "INVALID_UPLOAD", "Upload audio from this studio.");
+          }
+          const buffers: Buffer[] = [];
+          let length = 0;
+          for await (const part of request.iterator({destroyOnReturn: false})) {
+            length += part.length;
+            if (length > 2000000) {
+              request.resume();
+              throw new RequestError(413, "AUDIO_TOO_LARGE", "Audio segment too long.");
+            }
+            buffers.push(part);
+          }
+          if (length < 480 || length % 2) throw new RequestError(422, "INVALID_AUDIO", "Invalid PCM segment.");
+          upload = {index: Number(index), pcm: Buffer.concat(buffers)};
+        } else if (index !== undefined || request.method !== "GET") {
+          request.resume();
+          throw new RequestError(405, "INVALID_METHOD", "Invalid narration request.");
+        }
+        const result = await store.renders.speech(job, Number(attempt), upload);
+        if (!result) throw new RequestError(409, "SPEECH_CONFLICT", "Refresh to check this render.");
+        return write(200, JSON.stringify(result));
+      }
       if (url.pathname === "/api/v1/narration-voices" && read) {
         return write(200, JSON.stringify(narrationOptions(process.platform === "win32")));
       }

@@ -51,6 +51,8 @@ const files = new Map([
   ["/favicon.ico", ["assets/teachscene-icon.svg", "image/svg+xml"]],
   ["/assets/hanken-grotesk-license.txt", ["assets/hanken-grotesk-license.txt", "text/plain; charset=utf-8"]],
   ["/assets/space-mono-license.txt", ["assets/space-mono-license.txt", "text/plain; charset=utf-8"]],
+  ["/assets/kokoro-worker.js", ["assets/kokoro-worker.js", "text/javascript; charset=utf-8"]],
+  ["/assets/kokoro.web.js", ["assets/kokoro.web.js", "text/javascript; charset=utf-8"]],
   ["/assets/studio.js", ["assets/studio.js", "text/javascript; charset=utf-8"]],
   ["/assets/studio.css", ["assets/studio.css", "text/css; charset=utf-8"]],
 ].map(([route, [path, type]]) => [
