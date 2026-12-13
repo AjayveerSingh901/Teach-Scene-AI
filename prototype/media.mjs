@@ -100,11 +100,14 @@ export async function renderCaptionVideo(baseVideo, timeline, patches, output, a
   }
 }
 
-export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress, cancelSignal, signal}) {
+export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress, cancelSignal, signal, onPhase}) {
+  onPhase?.("bundle");
   serveUrl ??= await bundle({entryPoint, publicDir: assetsDir});
   signal?.throwIfAborted();
+  onPhase?.("select-composition");
   const inputProps = {timeline};
   const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal});
+  onPhase?.("encode");
   await renderMedia({
     serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
     outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, onProgress, cancelSignal,

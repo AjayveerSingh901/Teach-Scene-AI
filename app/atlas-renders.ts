@@ -1,3 +1,4 @@
+import { renderMemory, renderReasons } from "../prototype/render-diagnostics.mjs";
 import { markProjectRendering, MissingRenderClaim } from "./atlas-render-claim.mjs";
 import { speechChunks } from "../prototype/kokoro.mjs";
 import { browserTrack } from "../prototype/providers.mjs";
@@ -43,7 +44,19 @@ function runRenderer(input: ReturnType<typeof renderInput>, narration: Narration
   signal.throwIfAborted();
   return new Promise<RenderWorkerReport>((resolve, reject) => {
     const child = fork(new URL("../prototype/render-worker.mjs", import.meta.url), [], {
-      execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+      execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true,
+    });
+    let phase = "startup";
+    let percent: number | null = null;
+    let stderr = "";
+    const start = Date.now();
+    const log = (event: string) => console.info("[render]", child.pid, event, phase, percent,
+      Math.round((Date.now() - start) / 1000) + "s", JSON.stringify(renderMemory()));
+    log("start");
+    const sample = setInterval(() => log("progress"), 30000);
+    sample.unref();
+    child.stderr?.setEncoding("utf8").on("data", (data: string) => {
+      stderr = (stderr + data).slice(-8192);
     });
     let terminal: RenderWorkerReport | undefined;
     let kill: NodeJS.Timeout | undefined;
@@ -52,12 +65,23 @@ function runRenderer(input: ReturnType<typeof renderInput>, narration: Narration
       kill = setTimeout(() => child.kill(), 5000);
     }
     signal.addEventListener("abort", cancel, { once: true });
-    child.on("message", (message: RenderWorkerReport) => {
-      if (message.stage) progress({ stage: message.stage, progressPercent: message.progressPercent ?? null });
+    child.on("message", (message: RenderWorkerReport & { phase?: string }) => {
+      if (message.stage) {
+        percent = message.progressPercent ?? null;
+        progress({ stage: message.stage, progressPercent: percent });
+      }
+      const next = message.phase ?? message.stage;
+      if (next && next !== phase && (message.phase || next !== "rendering")) {
+        phase = next;
+        log("stage");
+      }
       if (message.failed || message.ready) terminal = message;
     });
-    child.on("error", () => { terminal = { failed: true }; });
-    child.once("close", () => {
+    child.on("error", error => { log(renderReasons(error)); terminal = { failed: true }; });
+    child.once("close", (code, exitSignal) => {
+      clearInterval(sample);
+      const outcome = signal.aborted ? "cancelled" : terminal?.ready ? "ready" : "failed " + renderReasons(stderr);
+      log(outcome + " exit=" + (exitSignal ?? code));
       signal.removeEventListener("abort", cancel);
       clearTimeout(kill);
       if (signal.aborted) reject(signal.reason);
@@ -288,6 +312,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
       let directory: string | undefined;
       let uncommittedFile: string | undefined;
       let versionId: string | undefined;
+      let operation = "prepare";
       try {
         const board = await storyboards.getVersion(row.job.input.storyboardVersionId);
         if (!board || board.projectId !== row.job.projectId) throw new Error("Approved storyboard unavailable.");
@@ -302,6 +327,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           if (parts.length) throw new Error("Unexpected audio.");
           delete row.audio;
         }
+        operation = "worker";
         const report = await runRenderer(input, row.narration, directory, signal, progress, tracks.length ? tracks : undefined);
         const info = report.ready;
         if (!info) {
@@ -314,6 +340,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         }
         const fileKey = row._id + "/" + token + "/video.mp4";
         uncommittedFile = fileKey;
+        operation = "storage";
         const saved = await media.save(join(directory, "video.mp4"), fileKey, info, signal);
         versionId = saved.versionId;
         signal.throwIfAborted();
@@ -327,9 +354,11 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           mimeType: "video/mp4", streamUrl: url + "/stream", downloadUrl: url + "/download" };
         // An unacknowledged transaction can still have committed. Delete only when the database confirms it did not publish.
         uncommittedFile = undefined;
+        operation = "commit";
         const published = await finish(row, token, { video: { _id: id, video, sequence: row.sequence, fileKey, sha256, storage: saved.storage } });
         if (!published) uncommittedFile = fileKey;
-      } catch {
+      } catch (error) {
+        if (!signal.aborted) console.error("[render]", operation, renderReasons(error), JSON.stringify(renderMemory()));
         await finish(row, token, { failure: signal.aborted ? interrupted : failed });
       } finally {
         if (uncommittedFile) {

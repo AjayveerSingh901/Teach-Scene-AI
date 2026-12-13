@@ -84,6 +84,7 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
     const staged = join(directory, 'rendering.mp4');
     let lastPercent = 0;
     const renderOptions = {
+      onPhase: phase => report({phase}),
       browserExecutable: browserPath(), signal, cancelSignal,
       onProgress: ({progress: fraction}) => {
         const percent = Math.min(99, Math.floor(fraction * 100));

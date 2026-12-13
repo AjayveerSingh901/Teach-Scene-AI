@@ -851,6 +851,10 @@ The account screens run locally and on the public deployment. Durable storage fo
 - Verified a superseded claim rolls back. After restoring the matching claim, the same queued job reached MP4 rendering on attempt one without resubmission. Cancelled the synthetic audio test there and verified cleanup. TypeScript, production build and all 47 tests passed.
 - Still pending on Render — confirm the original job advances after deployment and verify the finished MP4. This local queue check did not measure hosted encoding speed.
 
+### Hosted render diagnostics (13 December 2026)
+- The Atlas worker logs phases, elapsed seconds, progress, exit code or signal, server RSS and available Linux cgroup counters. Only fixed error categories from the last 8 KiB of tool output are logged. Raw error text stays private.
+- TypeScript, production build and all 49 tests passed. An isolated local MongoDB job with an invalid browser executable reported Chromium failure during composition selection, exit 1. Public verification pending.
+
 ## What we’ll build next
 | Order | Milestone | Completion check |
 | --- | --- | --- |
