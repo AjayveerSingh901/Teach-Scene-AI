@@ -344,6 +344,12 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         operation = "storage";
         const saved = await media.save(join(directory, "video.mp4"), fileKey, info, signal);
         versionId = saved.versionId;
+        if (saved.storage === "s3") {
+          if (!versionId || versionId === "null") throw new Error("A versioned bucket is required.");
+          const verified = await media.verifyRemote(fileKey, info.bytes, info.sha256,
+            AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+          if (verified !== versionId) throw new Error("Stored version changed before publication.");
+        }
         signal.throwIfAborted();
         const id = randomUUID();
         const url = "/api/v1/videos/" + id;

@@ -27,7 +27,7 @@ export async function checkEncoder(scale = 1) {
 export async function encode(timeline, signal, onProgress, scale = 1, short = false) {
   const {width, height, ...settings} = await checkEncoder(scale);
   const result = await renderMediaOnWeb({
-    ...settings, signal, inputProps: {timeline}, isProduction: false, licenseKey: 'free-license',
+    ...settings, signal, inputProps: {timeline}, isProduction: location.protocol === 'https:', licenseKey: 'free-license',
     composition: {id:'Lesson', component:composition, width, height, fps:30,
       defaultProps:{timeline}, durationInFrames:timeline.durationInFrames},
     frameRange: short ? [timeline.scenes[1].startFrame, timeline.scenes[1].startFrame + 89] : null,

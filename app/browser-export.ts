@@ -22,11 +22,17 @@ export async function runBrowserExport(id: string, attempt: number, signal: Abor
     report("Sending video for verification…", 99);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
     const checksum = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
-    const upload = await fetch(base + "video.mp4", {
-      method: "POST", body: blob, signal,
-      headers: {"Content-Type":"video/mp4", "X-Content-SHA256": checksum},
-    });
-    if (!upload.ok) throw Error("Video transfer failed");
+    const size = 2 * 1024 * 1024;
+    for (let offset = 0; offset < blob.size; offset += size) {
+      const end = Math.min(blob.size, offset + size);
+      report("Uploading video · " + Math.floor(offset * 100 / blob.size) + "%", 99);
+      const upload = await fetch(base + "video.mp4", {
+        method: "POST", body: blob.slice(offset, end), signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
+        headers: {"Content-Type":"video/mp4", "X-Content-SHA256": checksum,
+          "X-Video-Size": String(blob.size), "X-Video-Offset": String(offset)},
+      });
+      if (upload.status !== (end === blob.size ? 202 : 204)) throw Error("Video transfer failed");
+    }
   }
   // Other tabs continue polling. A blocked tab takes over if the encoder tab closes.
   if (!navigator.locks) return run();

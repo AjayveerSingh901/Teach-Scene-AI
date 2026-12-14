@@ -62,7 +62,7 @@ Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLit
 
 ### Configure Studio narration voices
 
-Atlas mode offers ten Kokoro voices in the browser. Choose **Listen** for a sample and keep the project tab open until narration finishes. The first use downloads the model and runtime. Reload the same project to resume an interrupted upload within the 30-minute inactivity window. Browser MP4 export is a [local prototype](#local-browser-export-prototype), separate from browser narration.
+Atlas mode offers ten Kokoro voices in the browser. Choose **Listen** for a sample and keep the project tab open until narration finishes. The first use downloads the model and runtime. Reload the same project to resume an interrupted upload within the 30-minute inactivity window. Keep the tab open through encoding and upload when [hosted browser export](#hosted-browser-export) is enabled.
 
 For local SQLite Kokoro, run these commands from the repository root to install the separate local runtime and cache the model. Set `TEACHSCENE_LOCAL_KOKORO=true` in the ignored local `.env` and leave `TEACHSCENE_PUBLIC_ORIGIN` unset. Restart the Studio.
 
@@ -104,6 +104,14 @@ In **Video & Share**, choose a ready version and select **Share video → Connec
 
 The [project status](doc/PROJECT-STATUS.md) records feature progress and verification.
 
+## Hosted browser export
+
+The server enables browser encoding for illustrated videos when TEACHSCENE_PUBLIC_ORIGIN is an HTTPS origin, TEACHSCENE_STORAGE is atlas and TEACHSCENE_S3_BUCKET is configured. Set TEACHSCENE_BROWSER_EXPORT=false and restart to roll back. Local use still requires explicit opt-in.
+
+Use a single Studio instance. A worker holds the approved timeline and audio for up to 30 minutes. Chrome needs H.264 and AAC encoding support. Keep the tab open through upload. Refresh restarts unfinished encoding. A deploy or worker restart can require a retry. Each authenticated upload request carries at most 2 MiB and the full file is capped at 128 MiB. Studio checks the file hash, media profile and S3 version before publication. The checksum cannot prove that user-supplied frames match the storyboard.
+
+After browser:prepare and the app build, run node scripts/browser-export/hosted-check.mjs for an isolated Chrome test. It uses a local test server and simulated worker. Verify HTTPS proxy forwarding, live model loading and private S3 delivery separately. Confirm Remotion license eligibility before release.
+
 ## Browser rendering in local Studio
 
 Use desktop Chrome and the [local Kokoro setup](#configure-studio-narration-voices). Run one Studio process per development database. Stop any previous local Studio using that database first. Leave `TEACHSCENE_PUBLIC_ORIGIN` unset.
@@ -117,7 +125,7 @@ npm.cmd run dev
 
 Open an illustrated storyboard in [My Videos](http://127.0.0.1:3000/studio), select a voice and approve the video. Keep the tab open until verification. SQLite prepares narration locally. Chrome encodes the motion, captions and audio at 1080 × 1920, then sends the MP4 back to the same Studio for verification. A refresh restarts encoding from the beginning while the worker is waiting. Reopen within 30 minutes of the handoff or retry the failed job. Cancel the job if the browser cannot encode.
 
-To return to server encoding, stop Studio, set `$env:TEACHSCENE_BROWSER_EXPORT = 'false'` and restart. Public origins always use server encoding. The older circuit composition and caption-only renders also use the server.
+To return to server encoding, stop Studio, set `$env:TEACHSCENE_BROWSER_EXPORT = 'false'` and restart. The older circuit composition and caption-only renders also use the server.
 
 For an isolated full workflow check after building, run `npm.cmd run browser:studio-check` with port 32657 free. It creates a fresh SQLite workspace under `artifacts/`, seeds a four-scene eclipse storyboard, and uses Chrome plus local Kokoro. It skips Gemini and stops before social publishing. Allow several minutes for narration and MP4 encoding.
 

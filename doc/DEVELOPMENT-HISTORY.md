@@ -911,3 +911,7 @@ Moved the animation outline into a separate SVG in prototype/custom-video.jsx. I
 ## 14 December 2026 - GitHub release preparation
 
 The shared composition uses an SVG outline above the clipped artwork. At 24 seconds the full 1,996-frame local eclipse export showed continuous corners. The browser encoder remains local only. Hosted smoke checks reached Render health and signed-out media protection. Vercel Authentication prevented the public workflow check. Confirm deployment and a private S3 round trip before marking hosted delivery complete.
+
+## 14 December 2026 - Hosted browser encoding
+
+Enabled the hosted Atlas and S3 path in code. Added sequential 2 MiB requests, final SHA-256 validation, MP4 probing and S3 version checks. Local Chrome with prepared speech and simulated worker exported a 13,605,893-byte 66.54-second 1080 x 1920 H.264/AAC eclipse in seven requests. Tested rollback, interrupted transfer restart, invalid offset, bad checksum and duplicate rejection. No live S3, Vercel, Render or deployment verification. Next verify private S3 with the scoped identity.

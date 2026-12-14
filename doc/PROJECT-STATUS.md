@@ -4,7 +4,7 @@ Updated 14 December 2026 · V1 local Studio browser export
 
 **Next task.** Check the deployed revision and sign in through the intended public URL. Use a disposable project to test a private S3 upload, authenticated playback, seeking, download and Share. Compare the downloaded checksum with the approved export and confirm that anonymous and cross-account requests cannot read the object.
 
-**Public testing.** The rounded panel fix applies to newly rendered illustrated videos. Existing MP4s keep their original frames. Browser MP4 encoding requires a loopback origin and the local opt-in flag. Publishing this code leaves the hosted server responsible for video encoding. The last observed hosted full render on `0613ae2` ran out of memory.
+**Public testing.** The rounded panel fix applies to newly rendered illustrated videos. Existing MP4s keep their original frames. Hosted Atlas with a configured S3 bucket now defaults to browser encoding for illustrated videos in the working tree. Set TEACHSCENE_BROWSER_EXPORT=false to roll back. Deployment and live verification remain pending. The last observed hosted full render on `0613ae2` ran out of memory.
 
 **Hosting checks.** The [documented Vercel URL](https://teach-scene-ai.vercel.app/) redirected to Vercel Authentication. Render returned 200 for health and 401 for signed-out stream and download requests. A 403 on a nonexistent S3 key does not establish privacy for a real export. Local AWS credentials were unavailable, so private uploads and signed delivery remain unverified.
 
@@ -70,7 +70,7 @@ Despite its name, `prototype/` contains production rendering code. The standalon
 
 ## Runtime and configuration
 
-GitHub `main` feeds the hosted deployment. [Vercel rewrites](../vercel.json) forward requests to the Node app on Render. [Docker](../Dockerfile) prepares the shared Remotion bundle. The browser uploads speech segments to the authenticated API. Atlas stages audio and job state. The server still runs Chromium, Remotion, FFmpeg and verification before private storage.
+GitHub `main` feeds the hosted deployment. [Vercel rewrites](../vercel.json) forward requests to the Node app on Render. [Docker](../Dockerfile) prepares the shared Remotion bundle. The browser uploads speech segments to the authenticated API. Atlas stages audio and job state. The new browser path sends ordered MP4 chunks to a single worker for verification and private storage. Server rendering remains available for rollback.
 
 | Scope | Configuration names |
 | --- | --- |

@@ -48,13 +48,13 @@ export function browserPath() {
 
 export async function verifyVideo(file, timeline, output, signal) {
   const {stdout} = await exec(mediaTool('ffprobe'), [
-    '-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file,
+    '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-print_format', 'json', '-show_streams', '-show_format', file,
   ], {windowsHide: true, signal});
   const {streams, format} = JSON.parse(stdout);
   const video = streams.find((item) => item.codec_type === 'video');
   const audio = streams.find((item) => item.codec_type === 'audio');
   const durationSeconds = Number(format.duration);
-  if (video?.codec_name !== 'h264' || video.width !== WIDTH || video.height !== HEIGHT ||
+  if (streams.length !== 2 || video?.codec_name !== 'h264' || video.width !== WIDTH || video.height !== HEIGHT ||
       video.r_frame_rate !== '30/1' || audio?.codec_name !== 'aac' ||
       !Number.isFinite(durationSeconds) || durationSeconds < 60 || durationSeconds > 120 ||
       Math.abs(durationSeconds - timeline.durationInFrames / FPS) > 2 / FPS) {

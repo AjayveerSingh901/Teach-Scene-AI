@@ -18,7 +18,7 @@ Agreed direction as of 14 December 2026. See [current status](PROJECT-STATUS.md)
 
 ## V1 production integration
 
-Local SQLite passed the desktop Chrome flow. Local Atlas produced a playable browser-narrated export. Confirm final workflow assertions and hosted upload and delivery before rollout. The local transfer requires a single process and a loopback origin.
+Local SQLite passed the desktop Chrome flow. Local Atlas produced a playable browser-narrated export. Confirm final workflow assertions and hosted upload and delivery before rollout. The hosted transfer requires a single Studio process. Test the public proxy and private S3 delivery before release.
 
 - Keep the existing Idea → Storyboard → Video → Share flow. Explain the open-tab requirement before rendering. Show capability errors and recovery actions. Avoid promising background completion.
 - Keep account ownership, approved storyboard version, narrator and attempt bound to the job. Avoid racing the browser against the current Atlas worker. Keep private media isolated across projects.

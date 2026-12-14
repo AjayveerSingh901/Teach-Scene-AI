@@ -12,7 +12,7 @@ Last reviewed 14 December 2026. Read [project status](PROJECT-STATUS.md) for imp
 | SQLite locally, Atlas in production | Implemented | Maintain a simple local workspace and hosted account and queue persistence. Verify each backend independently. |
 | Private versioned S3 exports | Implemented, production verification pending | Playback, downloads and Instagram transfer must use the same verified object version. Keep signing credentials server-side. |
 | Docker prebuild for server rendering | Deployed in 0613ae2 | Eliminated the observed runtime bundling failure. The subsequent 512 MB memory failure during encoding remains a separate constraint. |
-| Browser MP4 export in V1 | Opt-in local SQLite integration verified in desktop Chrome | Reduce server memory pressure while allowing real public generation. Users can keep the tab open. Device compatibility and performance must be measured. |
+| Browser MP4 export in V1 | Hosted Atlas with S3 defaults to browser encoding in code. Live rollout pending | Reduce server memory pressure while allowing real public generation. Users can keep the tab open. Device compatibility and performance must be measured. |
 | Hybrid browser and cloud rendering in V2 | Planned | Preserve server code for independent cloud rendering later. No hosting purchase, subscription model or automatic routing policy is approved. |
 
 When a decision changes, record the date, evidence, replacement decision and affected rollout. Preserve earlier observations in [development history](DEVELOPMENT-HISTORY.md).

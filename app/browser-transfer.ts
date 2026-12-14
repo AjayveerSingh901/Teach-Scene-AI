@@ -1,20 +1,27 @@
 import { byteRange } from "./byte-range.js";
 import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import { open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { RenderJob } from "./render-types.js";
 
-// Only a loopback Studio with one worker can use this in-process handoff.
-export const browserExport = process.env.TEACHSCENE_BROWSER_EXPORT === "true" &&
-  !process.env.TEACHSCENE_PUBLIC_ORIGIN?.trim();
+// A single Studio instance owns the temporary files until verification.
+const hosted = Boolean(process.env.TEACHSCENE_PUBLIC_ORIGIN?.trim());
+export const browserExport = hosted
+  ? process.env.TEACHSCENE_STORAGE === "atlas" && Boolean(process.env.TEACHSCENE_S3_BUCKET?.trim()) &&
+    process.env.TEACHSCENE_BROWSER_EXPORT !== "false"
+  : process.env.TEACHSCENE_BROWSER_EXPORT === "true";
 
 interface Pending {
   attempt: number;
   directory: string;
   child: ChildProcess;
   uploading: boolean;
+  offset?: number;
+  total?: number;
+  checksum?: string;
 }
 const pending = new Map<string, Pending>();
 
@@ -26,7 +33,10 @@ export function attachBrowser(child: ChildProcess, directory: string, id: string
   if (!browserExport) return false;
   const task = { child, directory, attempt, uploading: false };
   child.once("disconnect", () => {
-    if (pending.get(id) === task) pending.delete(id);
+    if (pending.get(id) === task) {
+      pending.delete(id);
+      void rm(join(directory, "browser.partial"), {force:true}).catch(() => {});
+    }
   });
   child.on("message", message => {
     if ((message as {awaitBrowser?: boolean})?.awaitBrowser) pending.set(id, task);
@@ -64,22 +74,41 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
       req.headers["content-type"] !== "video/mp4") return reject(403);
   if (task.uploading) return reject(409);
   const length = Number(req.headers["content-length"]);
-  if (!Number.isSafeInteger(length) || length < 32 || length > 128 * 1024 * 1024) return reject(413);
-  const path = join(directory, randomUUID() + ".partial");
+  const total = Number(req.headers["x-video-size"] ?? length);
+  const offset = Number(req.headers["x-video-offset"] ?? 0);
+  const checksum = req.headers["x-content-sha256"];
+  const limit = 2 * 1024 * 1024;
+  if (!Number.isSafeInteger(total) || total < 32 || total > 128 * 1024 * 1024 ||
+      !Number.isSafeInteger(length) || length <= 0 || length > limit) return reject(413);
+  if (typeof checksum !== "string" || !/^[a-f0-9]{64}$/.test(checksum)) return reject(422);
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset % limit !== 0 ||
+      length !== Math.min(limit, total - offset)) return reject(409);
+  if (offset && (task.offset !== offset || task.total !== total || task.checksum !== checksum)) return reject(409);
+  const path = join(directory, "browser.partial");
   task.uploading = true;
+  let keep = false;
   try {
-    const file = await open(path, "wx");
-    const hash = createHash("sha256");
+    // Each worker has a unique directory. A fresh encoder may restart at byte zero.
+    const file = await open(path, offset ? "a" : "w");
     let bytes = 0;
     try {
+      if ((await file.stat()).size !== offset) return reject(409);
       for await (const part of req.iterator({destroyOnReturn:false})) {
         bytes += part.length;
         if (bytes > length || pending.get(job.id) !== task) return reject(409);
-        hash.update(part);
         await file.writeFile(part);
       }
     } finally { await file.close(); }
-    if (bytes !== length || hash.digest("hex") !== req.headers["x-content-sha256"]) return reject(422);
+    if (bytes !== length || pending.get(job.id) !== task || !child.connected) return reject(409);
+    if (offset + length < total) {
+      Object.assign(task, {offset: offset + length, total, checksum});
+      keep = true;
+      res.writeHead(204).end();
+      return;
+    }
+    const hash = createHash("sha256");
+    for await (const part of createReadStream(path)) hash.update(part);
+    if (hash.digest("hex") !== checksum) return reject(422);
     if (!await stillActive() || pending.get(job.id) !== task || !child.connected) return reject(409);
     await rename(path, join(directory, "rendering.mp4"));
     if (pending.get(job.id) !== task || !child.connected) return reject(409);
@@ -87,7 +116,10 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
     child.send({ browserComplete: true }, error => { if (error) child.kill(); });
     res.writeHead(202).end();
   } finally {
+    if (!keep) {
+      task.offset = undefined;
+      await rm(path, {force:true}).catch(() => {});
+    }
     task.uploading = false;
-    await rm(path, {force:true});
   }
 }
