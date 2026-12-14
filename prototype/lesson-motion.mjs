@@ -91,10 +91,40 @@ const financialQuantity = new RegExp([
   '\\b(?:balance|deposit|money|principal|investment)\\s+(?:doubles?|triples?)\\b',
 ].join('|'), 'g');
 
+// Include the operation even when a spoken quantity omits "coins" ("earn 2 more").
+const coinAction = new RegExp('\\b(start(?:s)? with|deposit|add|earn|receive|gain|remove|withdraw|spend|lose|subtract)s?\\s+(' +
+  amount + '|a|another)\\s+(?:(?:original|extra|additional|new|gold|silver|more)\\s+)*' +
+  '(?:coins?\\b|more\\b(?!\\s+(?:years?|months?|days?|percent|dollars?)\\b))', 'gi');
+const smallNumbers = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
+
+function coinCount(value) {
+  if (value === 'a' || value === 'another') return 1;
+  if (/^\d+$/.test(value)) return Number(value);
+  return smallNumbers.indexOf(value);
+}
+
+export function coinOperations(scene, opening = false) {
+  const text = String(scene.narration ?? '').toLowerCase();
+  const matches = [...text.matchAll(coinAction)];
+  const steps = matches.map( ([, verb, number]) => ({
+    operation: /^(remove|withdraw|spend|lose|subtract)/.test(verb) ? 'subtract' :
+      verb.startsWith('start') ? 'set' : 'add',
+    amount: coinCount(number),
+  }));
+  if (opening) {
+    const initial = text.slice(0, matches[0]?.index ?? text.length)
+      .match(new RegExp('\\b(' + amount + ')\\s+(?:(?:original|initial)\\s+)?coins?\\b'));
+    if (initial) steps.unshift({operation: 'set', amount: coinCount(initial[1])});
+  }
+  return steps;
+}
+
 export function amountSignature(scene) {
-  return [scene.title, scene.narration].map(text =>
+  const amounts = [scene.title, scene.narration].map(text =>
     (String(text ?? '').toLowerCase().replace(/\s+/g, ' ').match(financialQuantity) ?? []).join('|')
   ).filter(Boolean).join('|');
+  const operations = coinOperations(scene);
+  return operations.length ? JSON.stringify({amounts, operations}) : amounts;
 }
 
 export function needsCustomAmounts(title, scenes) {

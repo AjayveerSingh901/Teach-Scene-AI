@@ -920,3 +920,38 @@ Enabled the hosted Atlas and S3 path in code. Added sequential 2 MiB requests, f
 
 Updated app/instagram-panel.tsx, post-composer.tsx, instagram-types.ts, instagram-routes.ts, instagram-store.ts, projects.ts and atlas-instagram.ts. Removed automatic heading focus. Reposts use the selected export and editable draft with explicit review. Completed and failed entries can be hidden from history. The underlying records remain for retry protection. No Instagram deletion or scheduling.
 Typecheck, build, 50 tests including prototype/instagram-history.test.mjs (isolated SQLite), and whitespace checks passed. Next verify the Share UI and Atlas with test data before deployment. No browser, live Atlas or Instagram publication test in this change.
+
+## 14 December 2026 - Narrator names
+
+Local app/narration-voices.ts and app/render-types.ts now display names without Kokoro, region or gender suffixes. Typecheck, build, 50 tests and saved-label checks passed. Next verify the picker and an existing export in the browser. No deployment.
+
+## 14 December 2026 - Track timing verification
+
+Local prototype/media.mjs checks each stream against the timeline. In prototype/media-verification.test.mjs four truncated or delayed audio/video fixtures passed verification before the fix and were rejected afterward. The complete demo passed. Typecheck, build and 55 tests passed. No deployment. Next verify a fresh hosted export after deployment.
+
+## 14 December 2026 - Browser export queue and revision fixes (local)
+
+- app/atlas-renders.ts, app/browser-transfer.ts and prototype/render-worker.mjs separate preparation and verification. Waiting uploads retain attempt-specific temporary files on one host until completion, cancellation or expiry. A host restart may require retrying.
+- app/render-store.ts, app/project-routes.ts, app/idea-editor.tsx, app/narration-picker.tsx, app/render-progress.tsx and app/video-preview.tsx add scene-specific Kokoro checks and narrator selection for older exports and retryable failures.
+- app/coin-ledger.ts, app/storyboard-generator.ts, app/storyboard-types.ts and prototype/lesson-motion.mjs track starting balances, operations, amounts and results for supported whole-coin examples.
+- Typecheck, build and 58 tests passed. prototype/atlas-browser-queue.test.mjs exercised two projects with mocked MongoDB, real preparation, a demo MP4 upload and verification. prototype/lesson-motion.test.mjs covered mocked revisions changing the operation and amount.
+- Next, check two Chrome sessions with live Atlas and private S3, legacy voice selection and audible output. No public deployment.
+
+## 14 December 2026 - Export recovery and storage (local)
+
+- app/atlas-renders.ts checks expired leases independently. app/atlas-media.ts, app/video-routes.ts, app/instagram-routes.ts and app/instagram-worker.ts use the stored S3 version ID. Older records still verify the current object against the original checksum.
+- app/browser-export.ts, app/browser-transfer.ts and app/render-progress.tsx resume from acknowledged bytes using a cached MP4 and checksum. Completed uploads and observed terminal jobs clear the cache. Abandoned entries expire after 30 minutes and are pruned on the next export. Storage eviction or loss of the server session limits recovery.
+- prototype/media.mjs and app/render-store.ts clean per-attempt composition copies, including forced worker termination.
+- Typecheck, build and 62 tests passed, including prototype/atlas-browser-queue.test.mjs and prototype/media-verification.test.mjs. Browser storage, MongoDB and S3 were simulated. Next, interrupt an upload in Chrome and verify playback with a versioned test bucket. No deployment.
+
+## 14 December 2026 - Atlas Idea tools
+
+- app/atlas-planning.ts, app/planning-store.ts and app/server.ts add a leased MongoDB planning queue, per-project history, replay protection and the shared Gemini prompt.
+- app/atlas-workspace.ts, app/projects.ts and app/teaching-format.ts enable the existing Idea panel and save the selected teaching beats with the draft. app/project-routes.ts and app/video-routes.ts distinguish storage explicitly. No UI redesign.
+- README.md describes the flow. Run node scripts/check-atlas-ideas.mjs --chrome with mongod and Chrome installed. Local replica set and Chrome checks passed for planning, simulated dictation, concurrent retries, revision conflicts, account isolation, formats and deleted sources. Gemini was simulated.
+- Next, verify the hosted Idea page with real Gemini and browser microphone permission after an authorized deployment. No live Atlas changes or deployment.
+
+## 14 December 2026 - Pre-push review
+
+- app/coin-ledger.ts and app/storyboard-generator.ts reject invalid coin balances. app/browser-transfer.ts resets a mismatched partial upload. Regression coverage lives in prototype/lesson-motion.test.mjs and prototype/atlas-browser-queue.test.mjs.
+- Local typecheck, build and Chrome with isolated MongoDB passed. Speech recognition and Gemini were simulated. Verify the deployed Idea panel and upload recovery next.

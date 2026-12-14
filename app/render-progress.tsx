@@ -1,4 +1,4 @@
-import { browserMode, runBrowserExport } from "./browser-export.js";
+import { browserMode, discardBrowserExport, runBrowserExport } from "./browser-export.js";
 import { narrateInBrowser } from "./browser-speech.js";
 import { videoScreenHref } from "./video-links.js";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +27,9 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
   const jobId = active ? job.id : null;
   const [speechMessage, setSpeechMessage] = useState("");
   const [encoding, setEncoding] = useState<{message: string; percent: number} | null>(null);
+  useEffect(() => {
+    if (browserMode && job && !active) void discardBrowserExport(job.id, job.attempt);
+  }, [active, job?.id, job?.attempt]);
   const exportAttempt = job?.browserExport && job.type === "render" && job.status === "running" &&
     job.stage === "rendering" ? job.attempt : null;
   useEffect(() => {
@@ -39,7 +42,7 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
       if (!controller.signal.aborted) setEncoding({message, percent});
     };
     void runBrowserExport(jobId, exportAttempt, controller.signal, report).catch(() => {
-      report("Browser export paused. Reload in desktop Chrome to restart encoding, or cancel this render.", 0);
+      report("Browser export paused. Reload in desktop Chrome to resume, or cancel this render.", 0);
     }).finally(() => window.removeEventListener("beforeunload", warn));
     return () => { controller.abort(); window.removeEventListener("beforeunload", warn); };
   }, [jobId, exportAttempt]);
@@ -117,8 +120,8 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
   return { job: exportAttempt && encoding && job ? {...job, progressPercent: encoding.percent} : job, active, submitting, notice: notice || (exportAttempt && encoding?.message) || (speechAttempt ? speechMessage : ""),
     approve: (storyboardVersionId: string, voicePreset: VoicePreset, onAccepted: (job: RenderJob) => void) =>
       submit(projectUrl + "/render-jobs", JSON.stringify({ storyboardVersionId, voicePreset }), onAccepted),
-    rerender: (sourceVideoVersionId: string, onAccepted: (job: RenderJob) => void) =>
-      submit(projectUrl + "/rerender-jobs", JSON.stringify({ sourceVideoVersionId }), onAccepted),
+    rerender: (sourceVideoVersionId: string, onAccepted: (job: RenderJob) => void, voicePreset?: VoicePreset) =>
+      submit(projectUrl + "/rerender-jobs", JSON.stringify({ sourceVideoVersionId, voicePreset }), onAccepted),
     cancel: () => {
       if (!active || !job) return;
       return submit("/api/v1/jobs/" + job.id + "/cancel", JSON.stringify({ expectedAttempt: job.attempt }), undefined, true);
@@ -217,7 +220,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
               <button type="button" className="button primary" disabled={retrying} onClick={() => onRetry()}>
                 {retrying ? "Queuing render…" : "Retry render"}
               </button>
-              {job.type === "render" && job.failure.code === "NARRATION_FAILED" &&
+              {job.type === "render" &&
                 <ChangeNarrator key={job.id + ":" + job.attempt} currentVoice={job.input.voicePreset} retrying={retrying} onRetry={onRetry} />}
               <p className="description">{job.type === "caption_render" ? "Start again from the saved video and caption edits." : "Start again from the approved storyboard."}</p>
             </> : <>
@@ -279,7 +282,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
       </aside>
       <footer className="render-job-footer">
         <a className="button render-back-library" href="/studio"><LibraryIcon name="back" />Back to My Videos</a>
-        <p>{browserMode && !captionRender ? "Keep this tab open until verification. Reopening the project restarts unfinished encoding." : job.browserVoice ? "Keep this tab open until narration finishes. Reopen the project to resume." : "Your video will keep rendering if you leave."}</p>
+        <p>{browserMode && !captionRender ? "Keep this tab open until verification. Reopen on this device to resume a saved upload. Unfinished encoding restarts." : job.browserVoice ? "Keep this tab open until narration finishes. Reopen the project to resume." : "Your video will keep rendering if you leave."}</p>
         <button type="button" className="button render-cancel-button" disabled={retrying} onClick={onCancel}>
           {retrying ? "Cancelling…" : "Cancel rendering"}
         </button>

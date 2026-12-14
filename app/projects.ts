@@ -3,14 +3,14 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, ProjectInput, ProjectPage, ProjectListingItem, ProjectStage, TeachingBeat, TemplateSettings } from "./project-types.js";
+import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, ProjectInput, ProjectPage, ProjectListingItem, ProjectStage, TemplateSettings } from "./project-types.js";
 
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
 import { planningMigration, planningStore } from "./planning-store.js";
 import { instagramHistoryMigration, instagramMigration, instagramStore } from "./instagram-store.js";
 import { postCaptionClaimMigration, postDraftMigration, postDraftStore } from "./post-drafts.js";
-import type { Storyboard } from "./storyboard-types.js";
+import { formatFromBoard } from "./teaching-format.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { accountMigration, accountStore } from "./accounts.js";
 import { captionRenderMigration, configurableVoiceMigration, narrationVoiceMigration, renderMigration, renderRecoveryMigration, renderStore, rerenderMigration } from "./render-store.js";
@@ -283,17 +283,6 @@ export function openProjects() {
     return { items, nextCursor, total: Number(rows[0]?.total_count ?? 0) };
   }
 
-  function formatFromBoard(board: Storyboard): ExplainerFormat | null {
-    if (board.scenes.length < 3 || board.scenes.length > 8) return null;
-    const beats = board.scenes.map((scene, i): TeachingBeat => {
-      if (i === 0) return "introduce";
-      if (i === board.scenes.length - 1) return "recap";
-      if (scene.visual.type === "comparison") return "compare";
-      return scene.visual.type === "process" || scene.visual.type === "circuit" ? "demonstrate" : "explain";
-    });
-    return { sourceStoryboardVersionId: board.id, beats };
-  }
-
   function listFormats(accountId: string, limit: number, cursor?: Cursor): FormatPage {
     const rows = cursor ? formatsAfter.all(accountId, cursor.updatedAtMs, cursor.id, limit + 1)
       : formatsFirst.all(accountId, limit + 1);
@@ -410,7 +399,7 @@ export function openProjects() {
     });
   }
 
-  return { get, list, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, planning, storyboards, renders, postDrafts, instagram, accounts, recoverLocalProjects,
+  return { storage: "sqlite" as const, get, list, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, planning, storyboards, renders, postDrafts, instagram, accounts, recoverLocalProjects,
     owns: (id: string, accountId: string) => ownership.get(id, accountId)?.deleted_at_ms === null,
     close: () => db.close() };
 }

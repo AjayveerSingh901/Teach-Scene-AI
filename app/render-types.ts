@@ -2,7 +2,8 @@ export const voiceLabels = { sarah: "Sarah", george: "George", windows: "Windows
 export type VoicePreset = keyof typeof voiceLabels | `custom-${string}`;
 
 export function narrationLabel(preset: VoicePreset, savedLabel?: string): string {
-  return savedLabel ?? (isLegacyVoice(preset) ? voiceLabels[preset] : "Custom narrator");
+  // Older exports stored the accent, gender and provider alongside the name.
+  return savedLabel?.replace(/ \u00b7 (?:US|UK) (?:Male|Female) \u00b7 Kokoro$/, "") ?? (isLegacyVoice(preset) ? voiceLabels[preset] : "Custom narrator");
 }
 
 function isLegacyVoice(preset: string): preset is keyof typeof voiceLabels {

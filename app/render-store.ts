@@ -1,7 +1,9 @@
+import { speechChunks } from "../prototype/kokoro.mjs";
 import { attachBrowser } from "./browser-transfer.js";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { checkStoryboardRender } from "./storyboard-render.js";
@@ -154,8 +156,24 @@ export function renderInput(board: Storyboard) {
   return result.input;
 }
 
+export function validateSpeech(board: Storyboard, settings?: NarrationSettings | null) {
+  if (settings?.speechProvider !== "browser" && settings?.speechProvider !== "kokoro") return;
+  kokoroChunks(board);
+}
+
+export function kokoroChunks(board: Storyboard) {
+  return board.scenes.flatMap((scene, i) => {
+    try {
+      const chunks = speechChunks(scene.narration);
+      if (chunks.length) return chunks;
+    } catch { /* Return a safe, actionable validation error below. */ }
+    throw new StoryboardError("INVALID_NARRATION",
+      `Scene ${i + 1} (${scene.title}) needs speakable narration. Replace long URLs or split words over 220 characters, then approve the revised storyboard.`);
+  });
+}
+
 export function replacementNarration(job: RenderJob, voice: VoicePreset) {
-  if (job.type !== "render" || job.failure?.code !== "NARRATION_FAILED" || job.input.voicePreset === voice) {
+  if (job.type !== "render" || !job.failure?.retryable || job.input.voicePreset === voice) {
     throw new StoryboardError("JOB_NOT_RETRYABLE", "Choose another voice for a failed narration attempt.");
   }
   const settings = narrationSettings(voice);
@@ -324,6 +342,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         if (voice !== "windows" && !settings) {
           throw new StoryboardError("NARRATION_UNAVAILABLE", "Choose an available narrator and try again.");
         }
+        validateSpeech(board, settings);
         insert.run(id, projectId, storyboardId, now, voice, settings ? JSON.stringify(settings) : null);
       }
       const response = { json: JSON.stringify(get(id)), location: `/api/v1/jobs/${id}` };
@@ -332,8 +351,8 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
     });
   }
 
-  function enqueueRerender(projectId: string, sourceVideoId: string, key: string) {
-    const hash = createHash("sha256").update(JSON.stringify({ sourceVideoVersionId: sourceVideoId })).digest("hex");
+  function enqueueRerender(projectId: string, sourceVideoId: string, key: string, voicePreset?: VoicePreset) {
+    const hash = createHash("sha256").update(JSON.stringify({ sourceVideoVersionId: sourceVideoId, voicePreset })).digest("hex");
     return transaction(() => {
       const prior = keyed.get("rerender", projectId, key);
       if (prior) {
@@ -351,12 +370,16 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
       const board = getBoard(storyboardId);
       if (!board) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
       renderInput(board);
-      if (source.narration && !studioSpeechConfig(JSON.parse(source.narration) as NarrationSettings)) {
+      const voice = voicePreset ?? source.video.voicePreset;
+      const settings = voicePreset ? narrationSettings(voicePreset) :
+        source.narration ? JSON.parse(source.narration) as NarrationSettings : null;
+      if (voice === "windows" ? process.platform !== "win32" : !settings || !studioSpeechConfig(settings)) {
         throw new StoryboardError("NARRATION_UNAVAILABLE", "Configure the original narration provider to use this export’s narrator.");
       }
       const id = randomUUID();
       const now = Date.now();
-      insertRerender.run(id, projectId, storyboardId, now, source.video.voicePreset, source.narration, sourceVideoId);
+      validateSpeech(board, settings);
+      insertRerender.run(id, projectId, storyboardId, now, voice, settings ? JSON.stringify(settings) : null, sourceVideoId);
       const result = { json: JSON.stringify(get(id)), location: "/api/v1/jobs/" + id };
       saveKey.run("rerender", projectId, key, hash, result.json, result.location, now);
       return result;
@@ -433,6 +456,12 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         const settings = replacementNarration(get(jobId)!, voicePreset);
         updateVoice.run(voicePreset, settings ? JSON.stringify(settings) : null, jobId);
       }
+      if (!row.base_video_id) {
+        const board = getBoard(String(row.storyboard_id));
+        if (!board) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
+        validateSpeech(board, voicePreset ? narrationSettings(voicePreset) :
+          row.voice_settings_json ? JSON.parse(String(row.voice_settings_json)) : null);
+      }
       const now = Date.now();
       archiveFailure.run(now, jobId);
       requeue.run(jobId);
@@ -496,6 +525,14 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
         current = { id, token, child };
         child.on("error", () => fail());
         child.once("close", () => {
+          // Forced cancellation bypasses the child's finally block. This directory
+          // belongs to one claim, so cleanup cannot touch a subsequent attempt.
+          if (process.env.TEACHSCENE_VIDEO_BUNDLE) {
+            void readdir(directory, { withFileTypes: true }).then(entries => Promise.all(entries
+              .filter(entry => entry.isDirectory() && /^composition-[a-zA-Z0-9]{6}$/.test(entry.name))
+              .map(entry => rm(join(directory, entry.name), { recursive: true, force: true, maxRetries: 3 }))
+            )).catch(() => undefined);
+          }
           fail();
           if (current?.token === token) current = undefined;
         });

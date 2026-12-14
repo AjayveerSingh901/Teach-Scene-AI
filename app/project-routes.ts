@@ -120,12 +120,8 @@ function parseCursor(value: string | null, sort: LibraryOptions["sort"] = "updat
 }
 
 export function projectApi(store: ReturnType<typeof openProjects> | Awaited<ReturnType<typeof openAtlasWorkspace>>) {
-  function localStore() {
-    if ("planning" in store) return store;
-    throw new RequestError(503, "STUDIO_FEATURE_UNAVAILABLE", "This feature is unavailable in the Atlas preview.");
-  }
   function enqueueStoryboard(projectId: string, accountId: string, input: StoryboardGeneration | StoryboardRevision, key: string) {
-    return "planning" in store ? store.storyboards.enqueue(projectId, input, key, store.get)
+    return store.storage === "sqlite" ? store.storyboards.enqueue(projectId, input, key, store.get)
       : store.storyboards.enqueue(projectId, accountId, input, key);
   }
   return async function handleProjects(request: IncomingMessage, response: ServerResponse, url: URL, accountId: string) {
@@ -162,7 +158,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
         });
       }
       const speech = /^\/api\/v1\/jobs\/([^/]+)\/speech\/(\d+)(?:\/(\d+))?$/.exec(url.pathname);
-      if (speech && !("planning" in store)) {
+      if (speech && store.storage === "atlas") {
         const [, id, attempt, index] = speech;
         const job = projectIdPattern.test(id) ? await store.renders.get(id) : undefined;
         if (!job || !await store.owns(job.projectId, accountId)) {
@@ -213,7 +209,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
         return response.end(audio);
       }
       if (templateSettings) {
-        if (read) return write(200, JSON.stringify("planning" in store ? store.templateSettings(accountId) : { defaultFormat: null }));
+        if (read) return write(200, JSON.stringify(await store.templateSettings(accountId)));
         if (request.method !== "PUT") {
           response.setHeader("Allow", "GET, HEAD, PUT");
           request.resume();
@@ -229,13 +225,13 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
              (typeof input.sourceStoryboardVersionId !== "string" || !projectIdPattern.test(input.sourceStoryboardVersionId)))) {
           throw new RequestError(422, "INVALID_FORMAT_SOURCE", "Choose a saved template or blank format.");
         }
-        return write(200, JSON.stringify(localStore().saveTemplateSettings(accountId, input.sourceStoryboardVersionId)));
+        return write(200, JSON.stringify(await store.saveTemplateSettings(accountId, input.sourceStoryboardVersionId)));
       }
       if (planning && read) {
         if (!projectIdPattern.test(planning[1]) || !await store.owns(planning[1], accountId)) {
           throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
         }
-        return write(200, JSON.stringify(localStore().planning.thread(planning[1])));
+        return write(200, JSON.stringify(await store.planning.thread(planning[1])));
       }
       if ((collection && request.method === "POST") || (draftMatch && request.method === "PATCH") ||
           ((storyboardPost || renderAction || planning) && request.method === "POST") || deleteRequest) {
@@ -278,9 +274,8 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           throw new RequestError(400, "IDEMPOTENCY_KEY_REQUIRED", "Provide a valid idempotency key.");
         }
         if (planning) {
-          const store = localStore();
           const id = planning[1];
-          if (!projectIdPattern.test(id) || !store.owns(id, accountId)) {
+          if (!projectIdPattern.test(id) || !await store.owns(id, accountId)) {
             request.resume();
             throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
           }
@@ -305,7 +300,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
             }
             currentIdea = { title: idea.title.trim(), explanation: idea.explanation.trim() };
           }
-          const result = store.planning.enqueue(id, body.baseDraftRevision, body.message.trim(), key, topic?.trim(), currentIdea);
+          const result = await store.planning.enqueue(id, body.baseDraftRevision, body.message.trim(), key, topic?.trim(), currentIdea);
           response.setHeader("Location", result.location);
           return write(202, result.json);
         }
@@ -322,7 +317,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
               (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset))) {
             throw new RequestError(422, "INVALID_RENDER_INPUT", "Provide the render attempt number and an available voice when changing narrators.");
           }
-          const result = "planning" in store
+          const result = store.storage === "sqlite"
             ? action === "cancel" ? store.renders.cancel(jobId, body.expectedAttempt, key) : store.renders.retry(jobId, body.expectedAttempt, key, body.voicePreset)
             : await store.renders.updateAttempt(jobId, accountId, key, body.expectedAttempt, action === "cancel" ? "cancel" : "retry", body.voicePreset);
           response.setHeader("Location", result.location);
@@ -336,12 +331,13 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           }
           const body = await readJson(request);
           if (storyboardPost[2] === "rerender-jobs") {
-            if (!isRecord(body) || Object.keys(body).length !== 1 ||
+            if (!isRecord(body) || Object.keys(body).some(field => field !== "sourceVideoVersionId" && field !== "voicePreset") ||
+                (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset)) ||
                 typeof body.sourceVideoVersionId !== "string" || !projectIdPattern.test(body.sourceVideoVersionId)) {
               throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose a verified export to re-render.");
             }
-            const result = "planning" in store ? store.renders.enqueueRerender(id, body.sourceVideoVersionId, key)
-              : await store.renders.enqueueRerender(id, accountId, body.sourceVideoVersionId, key);
+            const result = store.storage === "sqlite" ? store.renders.enqueueRerender(id, body.sourceVideoVersionId, key, body.voicePreset)
+              : await store.renders.enqueueRerender(id, accountId, body.sourceVideoVersionId, key, body.voicePreset);
             response.setHeader("Location", result.location);
             return write(202, result.json);
           }
@@ -351,7 +347,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
                 (body.voicePreset !== undefined && !isVoicePreset(body.voicePreset))) {
               throw new RequestError(422, "INVALID_RENDER_INPUT", "Choose the storyboard version and a supported narration voice.");
             }
-            const result = "planning" in store ? store.renders.enqueue(id, body.storyboardVersionId, key, body.voicePreset)
+            const result = store.storage === "sqlite" ? store.renders.enqueue(id, body.storyboardVersionId, key, body.voicePreset)
               : await store.renders.enqueue(id, accountId, body.storyboardVersionId, key, body.voicePreset);
             response.setHeader("Location", result.location);
             return write(202, result.json);
@@ -408,7 +404,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
       if (storyboardResource) {
         const [, resource, id] = storyboardResource;
         const result = projectIdPattern.test(id) && (resource === "storyboards" ? await store.storyboards.getVersion(id)
-          : (await store.renders.get(id)) ?? (await store.storyboards.getJob(id)) ?? ("planning" in store ? store.planning.get(id) : undefined));
+          : (await store.renders.get(id)) ?? (await store.storyboards.getJob(id)) ?? await store.planning.get(id));
         if (!result || !await store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
           "This storyboard resource could not be found.");
         if ("attempt" in result && awaitingExport(result)) return write(200, JSON.stringify({...result, browserExport: true}));
@@ -423,8 +419,8 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
         const rawCursor = url.searchParams.get("cursor");
         if (formatCollection) {
           const cursor = parseCursor(rawCursor);
-          return write(200, JSON.stringify("planning" in store ? store.listFormats(accountId, limit,
-            cursor ? { updatedAtMs: Number(cursor.value), id: cursor.id } : undefined) : { items: [], nextCursor: null }));
+          return write(200, JSON.stringify(await store.listFormats(accountId, limit,
+            cursor ? { updatedAtMs: Number(cursor.value), id: cursor.id } : undefined)));
         }
         const search = url.searchParams.get("search")?.trim() ?? "";
         const rawStatus = url.searchParams.get("status") ?? "";

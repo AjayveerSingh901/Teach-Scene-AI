@@ -25,6 +25,26 @@ export const planningMigration = `
   PRAGMA user_version = 9;
 `;
 
+export async function plan(model: string, revision: number, message: string, currentIdea: object,
+    beats: string[], conversation: object[], signal: AbortSignal): Promise<PlanningMessage> {
+  const prompt = [
+    "Help plan an English educational explainer. Answer the latest creator message with concise, practical suggestions.",
+    "Suggest a learning goal, audience, scope or pacing when appropriate. Ask a focused question if useful. Do not create or save a storyboard.",
+    "Use recent conversation turns as background. If earlier details conflict with the current topic or latest request, follow the current information.",
+    JSON.stringify({ currentIdea: { ...currentIdea, revision }, teachingBeats: beats, conversation, request: message }),
+  ].join("\n");
+  const value: unknown = await gemini({
+    model, geminiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
+  }, prompt, { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, signal);
+  const text = (value as {text?: unknown} | null)?.text;
+  if (typeof text !== "string" || !text.trim() || [...text].length > 4000) {
+    throw new StoryboardError("INVALID_PLANNING_RESPONSE", "Gemini returned an unusable planning response. Try again.", true);
+  }
+  return {
+    id: randomUUID(), role: "assistant", text: text.trim(), sourceDraftRevision: revision, createdAt: new Date().toISOString(),
+  };
+}
+
 export function planningStore(db: DatabaseSync, transaction: <T>(operation: () => T) => T) {
   const byId = db.prepare("SELECT rowid AS sequence, * FROM planning_jobs WHERE id=?");
   const latest = db.prepare("SELECT * FROM planning_jobs WHERE project_id=? ORDER BY rowid DESC LIMIT 1");
@@ -131,22 +151,8 @@ export function planningStore(db: DatabaseSync, transaction: <T>(operation: () =
         const conversation = context.all(row.project_id, row.sequence).reverse().map(turn => ({
           question: turn.message, answer: JSON.parse(String(turn.answer_json)).text, sourceDraftRevision: turn.source_draft_revision,
         }));
-        const prompt = [
-          "Help plan an English educational explainer. Answer the latest creator message with concise, practical suggestions.",
-          "Suggest a learning goal, audience, scope or pacing when appropriate. Ask a focused question if useful. Do not create or save a storyboard.",
-          "Use recent conversation turns as background. If earlier details conflict with the current topic or latest request, follow the current information.",
-          JSON.stringify({ currentIdea: { ...currentIdea, revision: row.source_draft_revision }, teachingBeats: format_json ? JSON.parse(String(format_json)).beats : [], conversation, request: row.message }),
-        ].join("\n");
-        const value: unknown = await gemini({
-          model: String(row.model), geminiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY,
-        }, prompt, { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, controller.signal);
-        const text = (value as {text?: unknown} | null)?.text;
-        if (typeof text !== "string" || !text.trim() || [...text].length > 4000) {
-          throw new StoryboardError("INVALID_PLANNING_RESPONSE", "Gemini returned an unusable planning response. Try again.", true);
-        }
-        const answer: PlanningMessage = {
-          id: randomUUID(), role: "assistant", text: text.trim(), sourceDraftRevision: Number(row.source_draft_revision), createdAt: new Date().toISOString(),
-        };
+        const answer = await plan(String(row.model), Number(row.source_draft_revision), String(row.message),
+          currentIdea, format_json ? JSON.parse(String(format_json)).beats : [], conversation, controller.signal);
         if (!stopped) finish.run("succeeded", JSON.stringify(answer), null, id, token);
       } catch (error) {
         const failure = error instanceof StoryboardError ? error : geminiFailure(error, "planning response");

@@ -43,10 +43,11 @@ export function atlasMedia() {
     }
   }
 
-  async function verifyRemote(fileKey: string, bytes: number, sha256: string, signal: AbortSignal) {
+  async function verifyRemote(fileKey: string, bytes: number, sha256: string, signal: AbortSignal, versionId?: string) {
     if (!s3 || !bucket) throw new Error("Configure the bucket that holds this MP4.");
-    const object = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key(fileKey), ChecksumMode: "ENABLED" }),
+    const object = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key(fileKey), VersionId: versionId, ChecksumMode: "ENABLED" }),
       { abortSignal: signal });
+    if (versionId !== undefined && object.VersionId !== versionId) throw new Error("Unexpected MP4 version.");
     if (object.ContentLength !== bytes || object.ChecksumSHA256 !== checksum(sha256)) throw new Error("The stored MP4 changed.");
     return object.VersionId;
   }

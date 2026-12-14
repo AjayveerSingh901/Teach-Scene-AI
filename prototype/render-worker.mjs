@@ -1,7 +1,7 @@
 import {makeCancelSignal} from '@remotion/renderer';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
+import {mkdir, rename, stat, writeFile, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {browserPath, renderCaptionVideo, renderVideo, verifyVideo} from './media.mjs';
 import {AzureSpeechError} from './azure-speech.mjs';
@@ -35,9 +35,9 @@ process.on('message', message => {
 });
 process.on('disconnect', () => { if (!finished) process.exit(1); });
 
-process.once('message', async ({storyboard, caption, directory, narration, browserTracks, browserExport}) => {
+process.once('message', async ({storyboard, caption, directory, narration, browserTracks, browserExport, prepareOnly, verifyOnly}) => {
   const report = (message) => process.send(message);
-  let stage = caption ? 'timing' : 'narrating';
+  let stage = verifyOnly ? 'verifying' : caption ? 'timing' : 'narrating';
   let narrating = false;
   const progress = (value = null) => report({stage, progressPercent: value});
   try {
@@ -48,7 +48,9 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
     let baseVideo;
     let patches;
     progress();
-    if (caption) {
+    if (verifyOnly) {
+      timeline = JSON.parse(await readFile(join(directory, 'timeline.json'), {encoding: 'utf8', signal}));
+    } else if (caption) {
       const source = await readCaptionSource(caption.mediaRoot, caption.fileKey);
       if (source.hash !== caption.timelineHash) throw new Error('The approved caption timeline has changed.');
       const hash = createHash('sha256');
@@ -77,15 +79,18 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
       progress();
       timeline = buildTimeline(storyboard, tracks);
     }
-    await writeFile(join(directory, 'timeline.json'), JSON.stringify(timeline), {signal});
+    if (!verifyOnly) await writeFile(join(directory, 'timeline.json'), JSON.stringify(timeline), {signal});
+    if (prepareOnly) {
+      report({prepared: true});
+      return;
+    }
 
-    stage = 'rendering';
-    progress(0);
+    if (!verifyOnly) { stage = 'rendering'; progress(0); }
     const staged = join(directory, 'rendering.mp4');
     let lastPercent = 0;
     const renderOptions = {
       onPhase: phase => report({phase}),
-      browserExecutable: browserExport ? undefined : browserPath(), signal, cancelSignal,
+      browserExecutable: browserExport || verifyOnly ? undefined : browserPath(), signal, cancelSignal,
       onProgress: ({progress: fraction}) => {
         const percent = Math.min(99, Math.floor(fraction * 100));
         if (percent > lastPercent) {
@@ -105,7 +110,7 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
       });
       signal.throwIfAborted();
     }
-    else await renderVideo(timeline, staged, audio, renderOptions);
+    else if (!verifyOnly) await renderVideo(timeline, staged, audio, renderOptions);
 
     stage = 'verifying';
     progress();

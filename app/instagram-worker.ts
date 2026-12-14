@@ -54,7 +54,7 @@ export function startInstagramWorker(workspace: ReturnType<typeof openProjects> 
         }
         let transfer: string;
         if ("storage" in entry && entry.storage === "s3" && "media" in renders) {
-          const versionId = await renders.media.verifyRemote(entry.fileKey, video.bytes, entry.sha256, AbortSignal.timeout(8000))
+          const versionId = await renders.media.verifyRemote(entry.fileKey, video.bytes, entry.sha256, AbortSignal.timeout(8000), entry.versionId)
             .catch(() => undefined);
           if (!versionId || versionId === "null") {
             await store.transition(row, "failed", {

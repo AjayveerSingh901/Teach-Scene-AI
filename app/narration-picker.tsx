@@ -4,8 +4,8 @@ import { LibraryIcon } from "./library-icons.js";
 import type { NarrationOptions, VoicePreset } from "./render-types.js";
 import { readApi } from "./studio-api.js";
 
-export function NarrationPicker({ value, onChange, disabled, excludedVoice }: {
-  value: VoicePreset | null; onChange: (voice: VoicePreset | null) => void; disabled: boolean; excludedVoice?: VoicePreset;
+export function NarrationPicker({ value, onChange, disabled, excludedVoice, preferredVoice }: {
+  value: VoicePreset | null; onChange: (voice: VoicePreset | null) => void; disabled: boolean; excludedVoice?: VoicePreset; preferredVoice?: VoicePreset;
 }) {
   const [options, setOptions] = useState<NarrationOptions>();
   const [catalogError, setCatalogError] = useState(false);
@@ -17,14 +17,14 @@ export function NarrationPicker({ value, onChange, disabled, excludedVoice }: {
     }).then(catalog => {
       if (controller.signal.aborted) return;
       const voices = catalog.voices.filter(voice => voice.id !== excludedVoice);
-      const defaultVoice = voices.some(voice => voice.id === catalog.defaultVoice) ? catalog.defaultVoice : voices[0]?.id ?? null;
+      const defaultVoice = preferredVoice && voices.some(voice => voice.id === preferredVoice) ? preferredVoice : voices.some(voice => voice.id === catalog.defaultVoice) ? catalog.defaultVoice : voices[0]?.id ?? null;
       setOptions({ voices, defaultVoice });
       onChange(defaultVoice);
     }).catch(() => {
       if (!controller.signal.aborted) setCatalogError(true);
     });
     return () => controller.abort();
-  }, [onChange, retry, excludedVoice]);
+  }, [onChange, retry, excludedVoice, preferredVoice]);
 
   const choice = options?.voices.find(item => item.id === value);
   return <div className="board-voice-picker">

@@ -20,8 +20,7 @@ function configuredVoices() {
     const voices = new Map<NamedPreset, NarrationSettings>();
     for (const voiceModel of kokoroVoices) {
       const key = createHash("sha256").update("kokoro:" + voiceModel).digest("hex").slice(0, 24);
-      const name = voiceModel[3].toUpperCase() + voiceModel.slice(4);
-      const label = name + " · " + (voiceModel[0] === "a" ? "US" : "UK") + (voiceModel[1] === "f" ? " Female" : " Male") + " · Kokoro";
+      const label = voiceModel[3].toUpperCase() + voiceModel.slice(4);
       voices.set(`custom-${key}`, { speechProvider: browser ? "browser" : "kokoro", voiceModel, label });
     }
     return voices;

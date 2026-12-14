@@ -48,7 +48,7 @@ Choose one narrator and approve a storyboard. Open **Video** to select, preview 
 
 ### Run the Atlas Studio
 
-Keep `MONGODB_URI`, `MONGODB_DATABASE=teachscene_staging`, and your Gemini API key in the ignored `.env`. Use the dedicated Atlas database user with `readWrite` access to that database. The Studio creates its indexes on startup and runs the Atlas storyboard and rendering queues while the server is running.
+Keep `MONGODB_URI`, `MONGODB_DATABASE=teachscene_staging`, and your Gemini API key in the ignored `.env`. Use the dedicated Atlas database user with `readWrite` access to that database. The Studio creates its indexes on startup and runs the Atlas planning, storyboard and rendering queues while the server is running.
 
 In PowerShell, run the Atlas preview on a separate port to leave the regular SQLite Studio available.
 
@@ -58,7 +58,7 @@ $env:TEACHSCENE_PORT = '3001'
 npm run dev
 ```
 
-Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg and FFprobe. Atlas narration runs in the browser. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
+Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Help me plan** keeps conversation history for each project. Dictation uses browser speech recognition and requires microphone permission. **Use a format** reuses the teaching beats from one of your exported videos while keeping your current topic. **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg and FFprobe. Atlas narration runs in the browser. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
 
 ### Configure Studio narration voices
 

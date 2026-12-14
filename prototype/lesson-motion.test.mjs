@@ -189,6 +189,28 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
   const updatedAccount=await reviseStoryboard(revisedDeposit,finance,'Start with six coins',revisedDeposit.scenes[0].id,'mock',signal);
   assert.deepEqual(counts(updatedAccount),[6,7,7,8]);
+  for (const [initial, revision, expected] of [
+    ['Add one coin.', 'Remove one coin.', [3,2,2,3]],
+    ['Earn 1 more.', 'Earn 2 more.', [3,5,5,6]],
+  ]) {
+    const earning=(words,n)=>({...qualitative[1],shot:'custom',illustration:stack(n).illustration,
+      narration:words+' '+qualitative[1].narration});
+    const original=structuredClone(first);
+    original.scenes[1].narration=initial+' '+qualitative[1].narration;
+    replies.push([earning(revision,expected[1])],[stack(4),stack(5)]);
+    const next=await reviseStoryboard(original,finance,revision,original.scenes[1].id,'mock',signal);
+    assert.deepEqual(counts(next),expected);
+    assert.deepEqual(next.scenes[1].visual.parameters.transactions,[{
+      startingBalance:3,operation:expected[1]===2?'subtract':'add',
+      amount:Math.abs(expected[1]-3),resultingBalance:expected[1],
+    }]);
+    assert.deepEqual(counts(original),[3,4,4,5]);
+  }
+  replies.push([{...qualitative[1],shot:'custom',illustration:stack(2).illustration,
+    narration:'Remove four coins. '+qualitative[1].narration}]);
+  await assert.rejects(reviseStoryboard(first,finance,'Remove four coins',first.scenes[1].id,'mock',signal),
+    /coin calculation in scene 2/);
+  assert.deepEqual(counts(first),[3,4,4,5]);
   const patience='One important idea is patience. ';
   replies.push([{...qualitative[1],narration:patience+qualitative[1].narration}]);
   const ordinary=await reviseStoryboard(balance,finance,'Mention patience',balance.scenes[1].id,'mock',signal);

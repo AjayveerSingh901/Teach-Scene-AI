@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {copyFile, cp, mkdtemp, unlink} from 'node:fs/promises';
+import {copyFile, cp, mkdtemp, rm, unlink} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const require = createRequire(import.meta.url);
 const entryPoint = fileURLToPath(new URL('./video.jsx', import.meta.url));
 
-async function prepareBundle(assetsDir, onPhase) {
+async function prepareBundle(assetsDir, staged, onPhase) {
   const source = process.env.TEACHSCENE_VIDEO_BUNDLE;
   if (!source) {
     onPhase?.('bundle');
@@ -21,9 +21,14 @@ async function prepareBundle(assetsDir, onPhase) {
   }
   onPhase?.('stage-assets');
   const target = await mkdtemp(join(dirname(assetsDir), 'composition-'));
+  staged.path = target;
   await cp(source, target, {recursive: true});
   await cp(assetsDir, join(target, 'public'), {recursive: true});
   return target;
+}
+
+async function removeBundle(staged) {
+  if (staged.path) await rm(staged.path, {recursive: true, force: true, maxRetries: 3});
 }
 
 const hostedOptions = process.env.TEACHSCENE_VIDEO_BUNDLE
@@ -54,10 +59,20 @@ export async function verifyVideo(file, timeline, output, signal) {
   const video = streams.find((item) => item.codec_type === 'video');
   const audio = streams.find((item) => item.codec_type === 'audio');
   const durationSeconds = Number(format.duration);
+  const expected = timeline.durationInFrames / FPS;
+  const tolerance = 2 / FPS;
+  // The container can run to the end even when one stream starts late or stops early.
+  function coversTimeline(stream) {
+    const start = Number.parseFloat(stream.start_time);
+    const duration = Number.parseFloat(stream.duration);
+    return Number.isFinite(start) && Number.isFinite(duration) &&
+      Math.abs(start) <= tolerance && Math.abs(duration - expected) <= tolerance &&
+      Math.abs(start + duration - expected) <= tolerance;
+  }
   if (streams.length !== 2 || video?.codec_name !== 'h264' || video.width !== WIDTH || video.height !== HEIGHT ||
       video.r_frame_rate !== '30/1' || audio?.codec_name !== 'aac' ||
       !Number.isFinite(durationSeconds) || durationSeconds < 60 || durationSeconds > 120 ||
-      Math.abs(durationSeconds - timeline.durationInFrames / FPS) > 2 / FPS) {
+      Math.abs(durationSeconds - expected) > tolerance || !coversTimeline(video) || !coversTimeline(audio)) {
     throw new Error('Encoded video did not match the expected media profile.');
   }
 
@@ -101,9 +116,10 @@ export async function renderCaptionVideo(baseVideo, timeline, patches, output, a
   const sourceName = 'base.mp4';
   const stagedSource = join(assetsDir, sourceName);
   const renderedPath = join(dirname(output), 'video-only.mp4');
+  const staged = {};
   await copyFile(baseVideo, stagedSource);
   try {
-    const serveUrl = await prepareBundle(assetsDir);
+    const serveUrl = await prepareBundle(assetsDir, staged);
     signal?.throwIfAborted();
     const inputProps = {sourceName, kind: timeline.kind ?? 'circuit', durationInFrames: timeline.durationInFrames, patches};
     const composition = await selectComposition({serveUrl, inputProps, id: 'TeachSceneCaptionRevision', browserExecutable, cancelSignal, timeoutInMilliseconds: hostedOptions.timeoutInMilliseconds});
@@ -114,19 +130,25 @@ export async function renderCaptionVideo(baseVideo, timeline, patches, output, a
     await copyVideoAudio(renderedPath, stagedSource, output, signal);
   } finally {
     await Promise.allSettled([unlink(stagedSource), unlink(renderedPath)]);
+    await removeBundle(staged);
   }
 }
 
 export async function renderVideo(timeline, file, assetsDir, {serveUrl, browserExecutable, onProgress, cancelSignal, signal, onPhase}) {
-  serveUrl ??= await prepareBundle(assetsDir, onPhase);
-  signal?.throwIfAborted();
-  onPhase?.("select-composition");
-  const inputProps = {timeline};
-  const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal, timeoutInMilliseconds: hostedOptions.timeoutInMilliseconds});
-  onPhase?.("encode");
-  await renderMedia({
-    serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
-    outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, ...hostedOptions, onProgress, cancelSignal,
-  });
-  return serveUrl;
+  const staged = {};
+  try {
+    serveUrl ??= await prepareBundle(assetsDir, staged, onPhase);
+    signal?.throwIfAborted();
+    onPhase?.("select-composition");
+    const inputProps = {timeline};
+    const composition = await selectComposition({serveUrl, inputProps, id: timeline.kind === 'custom' ? 'TeachSceneCustom' : 'TeachSceneCircuit', browserExecutable, cancelSignal, timeoutInMilliseconds: hostedOptions.timeoutInMilliseconds});
+    onPhase?.("encode");
+    await renderMedia({
+      serveUrl, composition, inputProps, codec: 'h264', audioCodec: 'aac',
+      outputLocation: file, browserExecutable, concurrency: process.env.TEACHSCENE_PUBLIC_ORIGIN ? 1 : 4, ...hostedOptions, onProgress, cancelSignal,
+    });
+    return staged.path ? undefined : serveUrl;
+  } finally {
+    await removeBundle(staged);
+  }
 }

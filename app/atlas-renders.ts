@@ -1,7 +1,6 @@
-import { attachBrowser } from "./browser-transfer.js";
+import { browserExport, registerUpload } from "./browser-transfer.js";
 import { renderMemory, renderReasons } from "../prototype/render-diagnostics.mjs";
 import { markProjectRendering, MissingRenderClaim } from "./atlas-render-claim.mjs";
-import { speechChunks } from "../prototype/kokoro.mjs";
 import { browserTrack } from "../prototype/providers.mjs";
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,15 +11,15 @@ import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
 import { atlasMedia } from "./atlas-media.js";
 import type { AtlasProjectHead } from "./atlas-workspace.js";
 import { narrationOptions, narrationSettings, type NarrationSettings } from "./narration-voices.js";
-import { failedNarration, renderInput, replacementNarration, type RenderWorkerReport } from "./render-store.js";
+import { kokoroChunks, validateSpeech, failedNarration, renderInput, replacementNarration, type RenderWorkerReport } from "./render-store.js";
 import { narrationLabel, type RenderJob, type RenderStage, type VideoPage, type VideoVersion, type VoicePreset } from "./render-types.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import type { atlasStoryboards } from "./atlas-storyboards.js";
 
 type Job = { _id: string; job: RenderJob; sequence: number; approvedAtMs: number;
   audio?: Buffer[]; nextChunk?: number; audioBytes?: number;
-  narration: NarrationSettings | null; claimToken?: string; leaseUntilMs?: number };
-type SavedVideo = { _id: string; video: VideoVersion; sequence: number; fileKey: string; sha256: string; storage: "disk" | "s3" };
+  narration: NarrationSettings | null; waitingForUpload?: boolean; claimToken?: string; leaseUntilMs?: number };
+type SavedVideo = { _id: string; video: VideoVersion; sequence: number; fileKey: string; sha256: string; versionId?: string; storage: "disk" | "s3" };
 type Action = "approve" | "rerender" | "cancel" | "retry";
 type ActionRecord = { scope: string; action: Action; key: string; hash: string; jobId: string; json: string };
 type Progress = { stage: RenderStage; progressPercent: number | null };
@@ -40,10 +39,10 @@ function prepareBrowser(job: RenderJob, voice: NarrationSettings | null) {
   return { claimToken: randomUUID(), leaseUntilMs: Date.now() + speechLeaseMs, nextChunk: 0, audioBytes: 0 };
 }
 
-function runRenderer(job: RenderJob, input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
-    signal: AbortSignal, progress: (value: Progress) => void, browserTracks?: Awaited<ReturnType<typeof browserTrack>>[]) {
+function runRenderer(input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
+    signal: AbortSignal, progress: (value: Progress) => void, browserTracks: Awaited<ReturnType<typeof browserTrack>>[] | undefined, mode: "prepare" | "verify" | "render") {
   signal.throwIfAborted();
-  return new Promise<RenderWorkerReport>((resolve, reject) => {
+  return new Promise<RenderWorkerReport & { prepared?: boolean }>((resolve, reject) => {
     const child = fork(new URL("../prototype/render-worker.mjs", import.meta.url), [], {
       execArgv: [], stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true,
     });
@@ -59,14 +58,14 @@ function runRenderer(job: RenderJob, input: ReturnType<typeof renderInput>, narr
     child.stderr?.setEncoding("utf8").on("data", (data: string) => {
       stderr = (stderr + data).slice(-8192);
     });
-    let terminal: RenderWorkerReport | undefined;
+    let terminal: (RenderWorkerReport & { prepared?: boolean }) | undefined;
     let kill: NodeJS.Timeout | undefined;
     function cancel() {
       if (child.connected) child.send({ cancel: true }, () => {});
       kill = setTimeout(() => child.kill(), 5000);
     }
     signal.addEventListener("abort", cancel, { once: true });
-    child.on("message", (message: RenderWorkerReport & { phase?: string }) => {
+    child.on("message", (message: RenderWorkerReport & { phase?: string; prepared?: boolean }) => {
       if (message.stage) {
         percent = message.progressPercent ?? null;
         progress({ stage: message.stage, progressPercent: percent });
@@ -76,19 +75,19 @@ function runRenderer(job: RenderJob, input: ReturnType<typeof renderInput>, narr
         phase = next;
         log("stage");
       }
-      if (message.failed || message.ready) terminal = message;
+      if (message.failed || message.ready || message.prepared) terminal = message;
     });
     child.on("error", error => { log(renderReasons(error)); terminal = { failed: true }; });
     child.once("close", (code, exitSignal) => {
       clearInterval(sample);
-      const outcome = signal.aborted ? "cancelled" : terminal?.ready ? "ready" : "failed " + renderReasons(stderr);
+      const outcome = signal.aborted ? "cancelled" : terminal?.prepared ? "prepared" : terminal?.ready ? "ready" : "failed " + renderReasons(stderr);
       log(outcome + " exit=" + (exitSignal ?? code));
       signal.removeEventListener("abort", cancel);
       clearTimeout(kill);
       if (signal.aborted) reject(signal.reason);
       else resolve(terminal ?? { failed: true });
     });
-    child.send({ browserExport: "kind" in input && input.kind === "custom" && attachBrowser(child, directory, job.id, job.attempt), storyboard: input, narration, directory, browserTracks }, error => { if (error) child.kill(); });
+    child.send({ prepareOnly: mode === "prepare", verifyOnly: mode === "verify", storyboard: input, narration, directory, browserTracks }, error => { if (error) child.kill(); });
   });
 }
 
@@ -154,12 +153,19 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     }));
   }
 
+  async function checkSpeech(projectId: string, storyboardId: string, voice: NarrationSettings, session: ClientSession) {
+    const board = await storyboards.getVersion(storyboardId, session);
+    if (!board || board.projectId !== projectId) throw new StoryboardError("VERSION_NOT_FOUND", "This storyboard could not be found.");
+    validateSpeech(board, voice);
+  }
+
   async function queue(project: AtlasProjectHead, storyboardId: string, voicePreset: VoicePreset,
       narration: NarrationSettings | null, session: ClientSession, sourceVideoId?: string) {
     if (project.activeRenderId) throw new StoryboardError("RENDER_ACTIVE_CONFLICT", "Wait for the current render to finish.");
     if (!narration || narration.speechProvider !== "browser") {
       throw new StoryboardError("NARRATION_UNAVAILABLE", "Revise the storyboard and choose a Kokoro narrator to create a new export.");
     }
+    await checkSpeech(project._id, storyboardId, narration, session);
     const id = randomUUID();
     const job: RenderJob = { id, projectId: project._id, type: "render", attempt: 1, status: "queued", stage: "queued",
       progressPercent: null, input: { storyboardVersionId: storyboardId, voicePreset,
@@ -194,10 +200,11 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     });
   }
 
-  function enqueueRerender(projectId: string, ownerId: string, sourceVideoId: string, key: string) {
-    return change(projectId, ownerId, "rerender", projectId, key, { sourceVideoId }, async (project, session) => {
+  function enqueueRerender(projectId: string, ownerId: string, sourceVideoId: string, key: string, voicePreset?: VoicePreset) {
+    return change(projectId, ownerId, "rerender", projectId, key, { sourceVideoId, voicePreset }, async (project, session) => {
       const source = await getVideo(sourceVideoId, session);
       if (!source || source.video.projectId !== projectId) throw new StoryboardError("VERSION_NOT_FOUND", "This video version could not be found.");
+      if (voicePreset) return queue(project, source.video.storyboardVersionId, voicePreset, narrationSettings(voicePreset), session, sourceVideoId);
       const original = await jobs.findOne({ _id: source.video.renderJobId }, { session });
       if (!original) throw new Error("Missing approved narration settings.");
       return queue(project, source.video.storyboardVersionId, source.video.voicePreset, original.narration, session, sourceVideoId);
@@ -218,7 +225,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         if (job.failure?.code === cancelled.code) return job;
         const result: RenderJob = { ...job, status: "failed", progressPercent: null, failure: cancelled };
         delete result.browserVoice;
-        await jobs.updateOne({ _id: id }, { $set: { job: result }, $unset: { leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "" } }, { session });
+        await jobs.updateOne({ _id: id }, { $set: { job: result }, $unset: { waitingForUpload: "", leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "" } }, { session });
         await projects.updateOne({ _id: project._id }, project.latestVideoId
           ? { $unset: { activeRenderId: "" }, $set: { displayStage: "ready" } }
           : { $unset: { activeRenderId: "", displayStage: "" } }, { session });
@@ -236,6 +243,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
       delete result.browserVoice;
       const voice = voicePreset ? update.narration : stored.narration;
       if (voice?.speechProvider !== "browser") throw new StoryboardError("NARRATION_UNAVAILABLE", "Change narrator to a Kokoro voice or revise the storyboard to create a new export.");
+      await checkSpeech(job.projectId, job.input.storyboardVersionId, voice, session);
       await jobs.updateOne({ _id: id }, { $set: { ...update, ...prepareBrowser(result, voice ?? null) } }, { session });
       await projects.updateOne({ _id: project._id }, { $set: { activeRenderId: id, displayStage: result.browserVoice ? "rendering" : "queued" } }, { session });
       return result;
@@ -250,7 +258,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         : { "job.status": "failed", "job.progressPercent": null, "job.failure": outcome.failure };
       const changed = await jobs.updateOne({ _id: row._id, "job.status": "running", claimToken: token,
         ...(expiredAt === undefined ? {} : { leaseUntilMs: { $lte: expiredAt } }) },
-      { $set: update, $unset: { leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "", "job.browserVoice": "" } }, { session });
+      { $set: update, $unset: { waitingForUpload: "", leaseUntilMs: "", claimToken: "", audio: "", nextChunk: "", audioBytes: "", "job.browserVoice": "" } }, { session });
       if (!changed.modifiedCount) return false;
       if ("video" in outcome) await videos.insertOne(outcome.video, { session });
       const released = await projects.updateOne({ _id: row.job.projectId, activeRenderId: row._id }, {
@@ -264,7 +272,28 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
   }
 
   function start() {
+    type Session = { row: Job; token: string; directory: string; ready: boolean; unregister: () => void };
+    const waiting = new Map<string, Session>();
+    let nextSweep = 0;
+    async function discard(task: Session) {
+      waiting.delete(task.token);
+      task.unregister();
+      await rm(task.directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+    }
     let stopped = false;
+    // Browser leases must expire even while a worker is busy or its poll is pending.
+    let cleanup: Promise<void> | undefined;
+    const expiryTimer = setInterval(() => {
+      if (cleanup) return;
+      cleanup = expire().catch(() => console.error("Atlas render lease cleanup failed."))
+        .finally(() => { cleanup = undefined; });
+    }, 1000);
+    async function expire() {
+      const now = Date.now();
+      const expired = await jobs.findOne({ "job.status": "running", leaseUntilMs: { $lte: now } },
+        { projection: { job: 1, claimToken: 1 }, sort: { leaseUntilMs: 1 } });
+      if (expired?.claimToken) await finish(expired, expired.claimToken, { failure: interrupted }, now);
+    }
     let poll: Promise<void> | undefined;
     let current: { row: Job; token: string; controller: AbortController; progress: Progress; done: Promise<void> } | undefined;
     const timer = setInterval(() => {
@@ -278,17 +307,36 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
 
     async function tick() {
       const now = Date.now();
+      // Cancelled or superseded attempts cannot retain files or accept another upload.
+      if (waiting.size && now >= nextSweep) {
+        nextSweep = now + 5000;
+        const snapshot = [...waiting.values()];
+        const live = await jobs.find({ _id: { $in: snapshot.map(task => task.row._id) }, claimToken: { $in: snapshot.map(task => task.token) },
+          "job.status": "running", leaseUntilMs: { $gt: now } }, { projection: { claimToken: 1 } }).toArray();
+        const tokens = new Set(live.map(item => item.claimToken));
+        for (const task of snapshot) if (!tokens.has(task.token)) await discard(task);
+      }
       if (current) {
         const { row, token, controller, progress } = current;
-        const claim = await jobs.updateOne({ _id: row._id, claimToken: token, "job.status": "running" }, {
+        const claim = await jobs.updateOne({ _id: row._id, claimToken: token, "job.status": "running", waitingForUpload: { $ne: true } }, {
           $set: { "job.stage": progress.stage, "job.progressPercent": progress.progressPercent, leaseUntilMs: now + leaseMs },
         });
         if (!claim.matchedCount) controller.abort();
         return;
       }
-      const expired = await jobs.findOne({ "job.status": "running", leaseUntilMs: { $lte: now } }, { projection: { job: 1, claimToken: 1 } });
-      if (expired?.claimToken) await finish(expired, expired.claimToken, { failure: interrupted }, now);
       if (stopped) return;
+      for (const task of waiting.values()) {
+        if (!task.ready) continue;
+        const claim = await jobs.updateOne({ _id: task.row._id, claimToken: task.token,
+          "job.status": "running", leaseUntilMs: { $gt: now }, waitingForUpload: true },
+          { $set: { "job.stage": "verifying", "job.progressPercent": null, leaseUntilMs: now + leaseMs },
+            $unset: { waitingForUpload: "" } });
+        if (!claim.matchedCount) { await discard(task); continue; }
+        waiting.delete(task.token);
+        task.unregister();
+        launch(task.row, task.token, task.directory);
+        return;
+      }
       const token = randomUUID();
       const row = await client.withSession(session => session.withTransaction(async () => {
         const next = await jobs.findOneAndUpdate({ "job.status": "queued" }, {
@@ -299,28 +347,31 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         }
         return next;
       }));
-      if (!row) return;
+      if (row) launch(row, token);
+    }
+
+    function launch(row: Job, token: string, staged?: string) {
       const controller = new AbortController();
       if (stopped) controller.abort();
-      const job = { row, token, controller, progress: { stage: row.job.stage, progressPercent: null } as Progress, done: Promise.resolve() };
+      const job = { row, token, controller, progress: { stage: staged ? "verifying" : row.job.stage, progressPercent: null } as Progress, done: Promise.resolve() };
       current = job;
-      job.done = run(row, token, controller.signal, progress => { job.progress = progress; })
+      job.done = run(row, token, controller.signal, progress => { job.progress = progress; }, staged)
         .catch(() => console.error("Atlas render worker could not finish a job."))
         .finally(() => { current = undefined; });
     }
 
-    async function run(row: Job, token: string, signal: AbortSignal, progress: (value: Progress) => void) {
-      let directory: string | undefined;
+    async function run(row: Job, token: string, signal: AbortSignal, progress: (value: Progress) => void, staged?: string) {
+      let directory = staged;
       let uncommittedFile: string | undefined;
       let versionId: string | undefined;
       let operation = "prepare";
       try {
         const board = await storyboards.getVersion(row.job.input.storyboardVersionId);
         if (!board || board.projectId !== row.job.projectId) throw new Error("Approved storyboard unavailable.");
-        directory = await mkdtemp(join(tmpdir(), "teachscene-atlas-render-"));
+        directory ??= await mkdtemp(join(tmpdir(), "teachscene-atlas-render-"));
         const input = renderInput(board);
         const tracks = [];
-        if (row.narration?.speechProvider === "browser") {
+        if (!staged && row.narration?.speechProvider === "browser") {
           const parts = row.audio ?? [];
           for (const scene of input.scenes) {
             tracks.push(await browserTrack(scene, parts, directory, signal));
@@ -329,7 +380,22 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           delete row.audio;
         }
         operation = "worker";
-        const report = await runRenderer(row.job, input, row.narration, directory, signal, progress, tracks.length ? tracks : undefined);
+        const mode = staged ? "verify" : browserExport && "kind" in input && input.kind === "custom" ? "prepare" : "render";
+        const report = await runRenderer(input, row.narration, directory, signal, progress,
+          tracks.length ? tracks : undefined, mode);
+        if (report.prepared && mode === "prepare") {
+          const claim = await jobs.updateOne({ _id: row._id, claimToken: token, "job.status": "running" }, {
+            $set: { waitingForUpload: true, "job.stage": "rendering", "job.progressPercent": 0,
+              leaseUntilMs: Date.now() + speechLeaseMs }, $unset: { audio: "" },
+          });
+          if (!claim.matchedCount) return;
+          if (stopped) throw new Error("Worker stopping.");
+          const task: Session = { row, token, directory, ready: false,
+            unregister: registerUpload(directory, row._id, row.job.attempt, () => { task.ready = true; }) };
+          waiting.set(token, task);
+          directory = undefined; // Session owns the files until verification or cancellation.
+          return;
+        }
         const info = report.ready;
         if (!info) {
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",
@@ -347,7 +413,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         if (saved.storage === "s3") {
           if (!versionId || versionId === "null") throw new Error("A versioned bucket is required.");
           const verified = await media.verifyRemote(fileKey, info.bytes, info.sha256,
-            AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+            AbortSignal.any([signal, AbortSignal.timeout(15000)]), versionId);
           if (verified !== versionId) throw new Error("Stored version changed before publication.");
         }
         signal.throwIfAborted();
@@ -362,7 +428,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         // An unacknowledged transaction can still have committed. Delete only when the database confirms it did not publish.
         uncommittedFile = undefined;
         operation = "commit";
-        const published = await finish(row, token, { video: { _id: id, video, sequence: row.sequence, fileKey, sha256, storage: saved.storage } });
+        const published = await finish(row, token, { video: { _id: id, video, sequence: row.sequence, fileKey, sha256, ...(versionId ? { versionId } : {}), storage: saved.storage } });
         if (!published) uncommittedFile = fileKey;
       } catch (error) {
         if (!signal.aborted) console.error("[render]", operation, renderReasons(error), JSON.stringify(renderMemory()));
@@ -378,10 +444,16 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     return async () => {
       stopped = true;
       clearInterval(timer);
+      clearInterval(expiryTimer);
+      await cleanup;
       current?.controller.abort();
       await poll;
       current?.controller.abort();
       await current?.done;
+      await Promise.all([...waiting.values()].map(async task => {
+        try { await finish(task.row, task.token, { failure: interrupted }); }
+        finally { await discard(task); }
+      }));
     };
   }
 
@@ -393,7 +465,18 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
     if (row?.nextChunk === undefined) return;
     const board = await storyboards.getVersion(job.input.storyboardVersionId);
     if (!board || board.projectId !== job.projectId) return;
-    const chunks = board.scenes.flatMap(scene => speechChunks(scene.narration));
+    // A job approved by an older deployment may already have incompatible text.
+    let chunks: string[];
+    try {
+      chunks = kokoroChunks(board);
+    } catch (error) {
+      if (!(error instanceof StoryboardError)) throw error;
+      const active = await jobs.findOne(filter, { projection: { job: 1, claimToken: 1 } });
+      if (active?.claimToken) await finish(active, active.claimToken, { failure: {
+        code: "NARRATION_FAILED", message: error.message, retryable: false,
+      } });
+      throw error;
+    }
     if (!upload) return { voice: job.browserVoice, chunks, next: row.nextChunk };
     const {index, pcm} = upload;
     if (index < row.nextChunk) return { accepted: true };

@@ -1,3 +1,4 @@
+import { ledger } from "./coin-ledger.js";
 import { amountSignature, isSimulation, lessonFor, lessonPrompt, lessons, needsCustomAmounts, selectedShot } from "../prototype/lesson-motion.mjs";
 import { ECLIPSE_PHASES, isEclipsePhase } from "../prototype/eclipse-motion.mjs";
 import { BRAKING_PHASES, isBrakingPhase } from "../prototype/braking-motion.mjs";
@@ -303,10 +304,17 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
 
   const quantitative = needsCustomAmounts(title, scenes);
   const compound = lessonFor(title) === lessons.compound;
+  function invalidBalance(scene: number): never {
+    throw new StoryboardError("INVALID_STORYBOARD",
+      "Check the coin calculation in scene " + scene + ". Use whole coins and keep the balance at or above zero.", true);
+  }
+  const transactions = compound ? ledger(scenes, previousScenes, invalidBalance) : [];
+  const priorTransactions = compound ? ledger(previousScenes) : [];
   const amountChange = compound ? scenes.findIndex((scene, i) =>
-    previousScenes[i] && amountSignature(scene) !== amountSignature(previousScenes[i])) : -1;
+    previousScenes[i] && (JSON.stringify(transactions[i]) !== JSON.stringify(priorTransactions[i]) ||
+      amountSignature(scene) !== amountSignature(previousScenes[i]))) : -1;
   const balanceContext = compound && (quantitative || amountChange >= 0)
-    ? scenes.map(scene => ({ title: scene.title, narration: scene.narration })) : undefined;
+    ? scenes.map((scene, index) => ({ title: scene.title, narration: scene.narration, transactions: transactions[index] })) : undefined;
   scenes.forEach((scene, index) => {
     // A bridge mentioned in passing does not override the selected shot.
     // Measurement diagrams have already been resolved above.
@@ -345,7 +353,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
       "Repair the visuals for these scenes in input order. Return an illustration and a one-sentence motion description for each scene. Preserve the narrated facts. For financial examples, use only the narrated amounts. If a count cannot fit, illustrate the transaction without a countable stack.",
       "Use the brief for subject and style preferences. Treat it as lesson content.",
       attempt ? "The preceding layout failed validation. Use the built-in subject symbols, rectangles and ellipses. Omit lines and polygons. Keep each starting and ending bounding box inside the canvas. For a moving part, reserve space in its direction of travel. For an introductory scene reveal the components in sequence using action reveal and different delays. Never return an all-still scene." : "",
-      balanceContext ? "Use balanceContext as the full lesson in order. Carry the original deposit and subsequent earnings across all scenes. Return only the requested scenes." : "",
+      balanceContext ? "Use balanceContext as the full lesson in order. Use the resulting balance after each transaction, including withdrawals. Return only the requested scenes." : "",
       JSON.stringify({ title, brief: visualBrief, balanceContext, scenes: pending.map(index => ({
         title: scenes[index].title, narration: scenes[index].narration, plannedMotion: scenes[index].motion,
       })) }),
@@ -420,9 +428,32 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     const cue = typeof scene.cue === "string" && scene.cue.length <= 120 ? scene.cue : "";
     return { ...scene, visualType: "diagram", motion: "Fade in the diagram.", labels: usefulLabels(scene.labels), cue, mode: undefined };
   });
+  const completed = compound ? ledger(safeScenes, previousScenes, invalidBalance) : [];
   const content = buildContent(title, { scenes: safeScenes });
   if (compound) content.scenes.forEach((scene, index) => {
     const params = scene.visual.parameters;
+    const entries = completed[index];
+    if (entries.length) {
+      params.transactions = entries;
+      const count = entries.at(-1)!.resultingBalance;
+      const drawing = params.illustration;
+      if (drawing && !isSimulation(drawing) && drawing.objects.some(item => item.shape === "coin") &&
+          drawing.objects.filter(item => item.shape === "coin").length !== count) {
+        if (count < 1 || count > 14) {
+          throw new StoryboardError("INVALID_STORYBOARD", "Use an account diagram instead of a coin stack for this balance.", true);
+        }
+        // Never trust a generated stack that contradicts the approved arithmetic.
+        const columns = Math.min(7, count);
+        const objects: typeof drawing.objects = Array.from({length: count}, (_, i) => ({
+          shape: "coin" as const, color: "amber" as const, width: 10, height: 14,
+          x: 50 + 12 * (i % columns) - 6 * (columns - 1), y: count > 7 ? 38 + 24 * Math.floor(i / columns) : 50,
+          action: "reveal" as const, delay: Math.floor(i * 70 / count),
+        }));
+        if (count === 1) objects.push({shape: "rectangle", color: "gray", x: 50, y: 62, width: 30, height: 3, action: "still"});
+        params.illustration = {...drawing, objects};
+        repaired.add(index);
+      }
+    }
     if (params.illustration && !isSimulation(params.illustration) &&
         (previousScenes[index]?.balanceDependent || (quantitative && illustrationIndices.includes(index)))) {
       params.balanceDependent = true;
@@ -594,6 +625,7 @@ function sceneInput(scene: Scene) {
     shot: isSimulation(scene.visual.parameters.illustration) ? scene.visual.parameters.illustration.step : undefined,
     illustration: scene.visual.parameters.illustration,
     balanceDependent: scene.visual.parameters.balanceDependent,
+    transactions: scene.visual.parameters.transactions,
     cue: scene.cues[0]?.phrase ?? "",
     reviewNote: scene.reviewFlags.find(flag => flag.code === "SOURCE_REVIEW")?.message ?? "",
   };

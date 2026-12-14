@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { MongoClient, MongoServerError, type ClientSession, type Filter } from "mongodb";
 import { fromCookie, hashPassword, loginGate, sessionSeconds, verifyPassword, type Accounts } from "./accounts.js";
-import type { DraftWrite, Project, ProjectDraft, ProjectListingItem, ProjectPage } from "./project-types.js";
+import { atlasPlanning } from "./atlas-planning.js";
+import { formatFromBoard } from "./teaching-format.js";
+import type { Storyboard } from "./storyboard-types.js";
+import type { FormatPage, DraftWrite, Project, ProjectDraft, ProjectListingItem, ProjectPage } from "./project-types.js";
 import type { LibraryOptions } from "./projects.js";
 import { StoryboardError } from "./storyboard-generator.js";
 import { atlasStoryboards } from "./atlas-storyboards.js";
@@ -14,7 +17,7 @@ type Account = { _id: string; email: string; salt: Buffer; hash: Buffer; created
 type Session = { _id: string; accountId: string; expiresAt: Date };
 export type AtlasProjectHead = { _id: string; ownerId: string; revision: number; title: string; titleKey: string;
   createdAtMs: number; updatedAtMs: number; deletedAtMs: number | null;
-  activeStoryboardJobs?: number; storyboardId?: string; hasCurrentStoryboard?: boolean;
+  planningSequence?: number; activeStoryboardJobs?: number; storyboardId?: string; hasCurrentStoryboard?: boolean;
   renderSequence?: number; activeRenderId?: string; latestRenderId?: string; latestVideoId?: string;
   latestVideoDurationMs?: number; displayStage?: "queued" | "rendering" | "ready" | "attention";
   lastInstagramPublicationId?: string };
@@ -27,9 +30,9 @@ function duplicate(error: unknown) {
 
 function draftView(head: AtlasProjectHead, draft: ProjectDraft): Project {
   return { id: head._id, draftRevision: head.revision, title: draft.title, input: draft.input, notes: draft.notes,
-    ...(draft.explanation === undefined ? {} : { explanation: draft.explanation }), format: null,
+    ...(draft.explanation === undefined ? {} : { explanation: draft.explanation }), format: draft.format ?? null,
     currentStoryboardVersionId: head.storyboardId ?? null, hasCurrentStoryboard: Boolean(head.hasCurrentStoryboard), latestReadyVideoVersionId: head.latestVideoId ?? null,
-    recentRenderJob: null, recentJobs: [], earlierStoryboardVersionIds: [], storyboardMode: "live", ideaToolsAvailable: false,
+    recentRenderJob: null, recentJobs: [], earlierStoryboardVersionIds: [], storyboardMode: "live",
     updatedAt: new Date(head.updatedAtMs).toISOString() };
 }
 
@@ -45,6 +48,10 @@ export async function openAtlasWorkspace() {
   const projects = db.collection<AtlasProjectHead>("projects");
   const drafts = db.collection<AtlasDraft>("project_drafts");
   const creates = db.collection<NewProject>("project_create_requests");
+  const planning = atlasPlanning(client, db, projects, drafts);
+  const preferences = db.collection<{ _id: string; sourceId: string | null }>("template_settings");
+  const videoVersions = db.collection<{ _id: string; video: { projectId: string; storyboardVersionId: string } }>("video_versions");
+  const versions = db.collection<{ _id: string; board: Storyboard }>("storyboard_versions");
   const storyboards = atlasStoryboards(client, db, projects, drafts);
   const renders = atlasRenders(client, db, projects, storyboards);
   const postDrafts = atlasPostDrafts(client, db);
@@ -60,6 +67,7 @@ export async function openAtlasWorkspace() {
       ]),
       drafts.createIndex({ projectId: 1, revision: 1 }, { unique: true, name: "draft_revision" }),
       creates.createIndex({ ownerId: 1, key: 1 }, { unique: true, name: "project_create_replay" }),
+      planning.initialize(),
       storyboards.initialize(),
       renders.initialize(),
       instagram.initialize(),
@@ -185,14 +193,61 @@ export async function openAtlasWorkspace() {
     if (!await projects.findOne(owned(existing.projectId, ownerId), { session, projection: { _id: 1 } })) {
       return { kind: "deleted" } as const;
     }
-    const { studioStageLimit: _legacyLimit, ...snapshot } = JSON.parse(existing.json) as Project & { studioStageLimit?: string };
-    return created(existing.projectId, JSON.stringify({ ...snapshot, storyboardMode: "live", ideaToolsAvailable: false }));
+    const { studioStageLimit: _legacyLimit, ideaToolsAvailable: _legacyTools, ...snapshot } = JSON.parse(existing.json) as Project & { studioStageLimit?: string };
+    return created(existing.projectId, JSON.stringify({ ...snapshot, storyboardMode: "live" }));
+  }
+
+  async function lookupFormat(ownerId: string, sourceId?: string | null, session?: ClientSession) {
+    if (!sourceId) return null;
+    const board = await storyboards.getVersion(sourceId, session);
+    if (!board || !await projects.findOne(owned(board.projectId, ownerId), { session })) return null;
+    if (!await videoVersions.findOne({ "video.projectId": board.projectId, "video.storyboardVersionId": sourceId }, { session })) return null;
+    const format = formatFromBoard(board);
+    return format && { ...format, title: board.title };
+  }
+
+  async function resolveFormat(ownerId: string, sourceId: string | null, session: ClientSession) {
+    if (!sourceId) return null;
+    const format = await lookupFormat(ownerId, sourceId, session);
+    if (!format) throw new StoryboardError("INVALID_FORMAT_SOURCE", "Choose a format from one of your ready videos.");
+    return format;
+  }
+
+  async function templateSettings(ownerId: string, session?: ClientSession) {
+    const setting = await preferences.findOne({ _id: ownerId }, { session });
+    return { defaultFormat: await lookupFormat(ownerId, setting?.sourceId, session) };
+  }
+
+  function saveTemplateSettings(ownerId: string, sourceId: string | null) {
+    return client.withSession(session => session.withTransaction(async () => {
+      const defaultFormat = await resolveFormat(ownerId, sourceId, session);
+      await preferences.updateOne({ _id: ownerId }, { $set: { sourceId } }, { upsert: true, session });
+      return { defaultFormat };
+    }));
+  }
+
+  async function listFormats(ownerId: string, limit: number, cursor?: { updatedAtMs: number; id: string }): Promise<FormatPage> {
+    const heads = await projects.find({ ownerId, deletedAtMs: null, latestVideoId: { $type: "string" },
+      ...(cursor ? { $or: [{ updatedAtMs: { $lt: cursor.updatedAtMs } },
+        { updatedAtMs: cursor.updatedAtMs, _id: { $lt: cursor.id } }] } : {}) })
+      .sort({ updatedAtMs: -1, _id: -1 }).limit(limit + 1).toArray();
+    const page = heads.slice(0, limit);
+    const videos = await videoVersions.find({ _id: { $in: page.map(head => head.latestVideoId!) } }).toArray();
+    const boards = await versions.find({ _id: { $in: videos.map(row => row.video.storyboardVersionId) } }).toArray();
+    const items = page.flatMap(head => {
+      const video = videos.find(row => row._id === head.latestVideoId && row.video.projectId === head._id);
+      const board = boards.find(row => row._id === video?.video.storyboardVersionId && row.board.projectId === head._id)?.board;
+      const format = board && formatFromBoard(board);
+      return board && format ? [{ ...format, title: board.title }] : [];
+    });
+    const last = page.at(-1);
+    return { items, nextCursor: heads.length > limit && last
+      ? Buffer.from(JSON.stringify([last.updatedAtMs, last._id])).toString("base64url") : null };
   }
 
   async function create(ownerId: string, draft: DraftWrite, key: string, useDefaultFormat = false) {
     const { formatSourceStoryboardVersionId, ...fields } = draft;
-    if (formatSourceStoryboardVersionId) throw new StoryboardError("INVALID_FORMAT_SOURCE", "Saved video formats are unavailable in the Atlas preview.");
-    const requestHash = createHash("sha256").update(JSON.stringify({ ...fields, ...(useDefaultFormat ? { useDefaultFormat } : {}) })).digest("hex");
+    const requestHash = createHash("sha256").update(JSON.stringify({ ...fields, ...(formatSourceStoryboardVersionId ? { formatSourceStoryboardVersionId } : {}), ...(useDefaultFormat ? { useDefaultFormat } : {}) })).digest("hex");
     try {
       return await client.withSession(session => session.withTransaction(async () => {
         const result = await replay(ownerId, key, requestHash, session);
@@ -201,10 +256,12 @@ export async function openAtlasWorkspace() {
         const now = Date.now();
         const head: AtlasProjectHead = { _id: id, ownerId, revision: 1, title: fields.title, titleKey: fields.title.toLowerCase(),
           createdAtMs: now, updatedAtMs: now, deletedAtMs: null };
-        const json = JSON.stringify(draftView(head, fields));
+        const format = useDefaultFormat ? (await templateSettings(ownerId, session)).defaultFormat
+          : await resolveFormat(ownerId, formatSourceStoryboardVersionId ?? null, session);
+        const json = JSON.stringify(draftView(head, { ...fields, format }));
         await creates.insertOne({ ownerId, key, requestHash, projectId: id, json }, { session });
         await projects.insertOne(head, { session });
-        await drafts.insertOne({ ...fields, projectId: id, revision: 1, createdAtMs: now }, { session });
+        await drafts.insertOne({ ...fields, format, projectId: id, revision: 1, createdAtMs: now }, { session });
         return created(id, json);
       }));
     } catch (error) {
@@ -223,11 +280,13 @@ export async function openAtlasWorkspace() {
       if (head.revision !== revision) return { kind: "conflict", currentDraftRevision: head.revision } as const;
       const current = await drafts.findOne({ projectId: id, revision }, { session });
       if (!current) throw new Error("Atlas project draft is missing.");
-      if (formatSourceStoryboardVersionId) throw new StoryboardError("INVALID_FORMAT_SOURCE", "Saved video formats are unavailable in the Atlas preview.");
+      const format = formatSourceStoryboardVersionId === undefined ||
+        formatSourceStoryboardVersionId === current.format?.sourceStoryboardVersionId ? current.format :
+        await resolveFormat(ownerId, formatSourceStoryboardVersionId, session);
       const { title, input, notes, explanation } = { ...current, ...fields };
-      const nextDraft = { title, input, notes, ...(explanation === undefined ? {} : { explanation }) };
+      const nextDraft = { title, input, notes, format: format ?? null, ...(explanation === undefined ? {} : { explanation }) };
       if (title === current.title && input.kind === current.input.kind && input.text === current.input.text &&
-          notes === current.notes && explanation === current.explanation) {
+          notes === current.notes && explanation === current.explanation && format === (current.format ?? null)) {
         return { kind: "saved", project: await view(head, current, session) } as const;
       }
       const now = Math.max(Date.now(), head.updatedAtMs + 1);
@@ -252,7 +311,7 @@ export async function openAtlasWorkspace() {
     }));
   }
 
-  return { accounts, get, list, create, saveDraft, deleteProject, storyboards, renders, postDrafts, instagram,
+  return { storage: "atlas" as const, accounts, get, list, planning, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, storyboards, renders, postDrafts, instagram,
     owns: async (id: string, ownerId: string) => Boolean(await projects.findOne(owned(id, ownerId), { projection: { _id: 1 } })),
     close: () => { renders.media.close(); return client.close(); } };
 }

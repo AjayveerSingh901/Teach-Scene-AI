@@ -305,7 +305,7 @@ export function IdeaEditor({ projectUrl, initialProject }: {
   if (showVideo && latestVideoId) {
     return stageShell(<VideoPreview projectUrl={projectUrl} latestId={latestVideoId} title={saved.title}
       muted={previewMuted} onMuteChange={setPreviewMuted}
-      exportBusy={render.active || render.submitting} onRerender={id => void render.rerender(id, trackNewExport)}
+      exportBusy={render.active || render.submitting} onRerender={(id, voice) => void render.rerender(id, trackNewExport, voice)}
       pinnedId={pinnedVideoId} onChooseVideo={chooseVideo} onClearPin={() => pinVideo(null, viewingPrevious)}
       onEditVideo={openStoryboard}
       onBack={() => {

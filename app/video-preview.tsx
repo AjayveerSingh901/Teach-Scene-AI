@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { narrationLabel } from "./render-types.js";
+import { NarrationPicker } from "./narration-picker.js";
+import { narrationLabel, type VoicePreset } from "./render-types.js";
 import { DeliveryPlayer } from "./delivery-player.js";
 import { LibraryIcon } from "./library-icons.js";
 import { videoScreenHref } from "./video-links.js";
@@ -13,10 +14,30 @@ function duration(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+function RerenderChoice({ version, busy, submit }: {
+  version: VideoVersion; busy: boolean; submit: (id: string, voice: VoicePreset) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [voice, setVoice] = useState<VoicePreset | null>(null);
+  if (!open) return <button className="button video-edit-action" type="button" disabled={busy} onClick={() => setOpen(true)}>
+    <LibraryIcon name="sync" />
+    <span><strong>Re-render video</strong><small>Choose a narrator for this storyboard.</small></span>
+  </button>;
+  return <div>
+    <NarrationPicker preferredVoice={version.voicePreset} value={voice} onChange={setVoice} disabled={busy} />
+    {voice && voice !== version.voicePreset && <p className="context">The new export will use the selected narrator. Your original video stays unchanged.</p>}
+    <div className="form-actions">
+      <button type="button" className="button primary" disabled={busy || !voice}
+        onClick={() => { if (voice) submit(version.id, voice); }}>Start re-render</button>
+      <button type="button" className="button" disabled={busy} onClick={() => { setVoice(null); setOpen(false); }}>Cancel</button>
+    </div>
+  </div>;
+}
+
 export function VideoPreview({ projectUrl, latestId, title, onBack, progress, muted, onMuteChange, exportBusy, onRerender, onEditVideo, pinnedId, onChooseVideo, onClearPin }: {
   projectUrl: string; latestId: string; title: string; onBack: () => void; progress: ReactNode;
   muted: boolean; onMuteChange: (muted: boolean) => void;
-  exportBusy: boolean; onRerender: (videoId: string) => void;
+  exportBusy: boolean; onRerender: (videoId: string, voice: VoicePreset) => void;
   pinnedId: string | null; onChooseVideo: (id: string) => void; onClearPin: () => void;
   onEditVideo: (storyboardId: string) => void;
 }) {
@@ -186,10 +207,7 @@ export function VideoPreview({ projectUrl, latestId, title, onBack, progress, mu
             <LibraryIcon name="edit" />
             <span><strong>Edit video</strong><small>Revise the storyboard or create a new one.</small></span>
           </button>
-          <button className="button video-edit-action" type="button" disabled={exportBusy} onClick={() => onRerender(version.id)}>
-            <LibraryIcon name="sync" />
-            <span><strong>Re-render video</strong><small>Create a new export with this storyboard and narrator.</small></span>
-          </button>
+          <RerenderChoice key={version.id} version={version} busy={exportBusy} submit={onRerender} />
           {exportBusy && <p className="context" role="status">Wait for the current export to finish before re-rendering.</p>}
         </section>
         <a className="button primary delivery-continue" href={videoScreenHref(version.projectId, "share", version.id)}>

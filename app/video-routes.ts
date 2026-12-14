@@ -140,7 +140,7 @@ export function videoApi(store: ReturnType<typeof openProjects> | Awaited<Return
         }
       }
       if (action === "captions" || revising) {
-        if (!("planning" in store)) { request.resume(); return reject(503, "STUDIO_FEATURE_UNAVAILABLE", "Caption editing is unavailable in Atlas mode."); }
+        if (store.storage === "atlas") { request.resume(); return reject(503, "STUDIO_FEATURE_UNAVAILABLE", "Caption editing is unavailable in Atlas mode."); }
         const renders = store.renders;
         let edits: CaptionEdit[] | undefined;
         let key: string | undefined;
@@ -184,7 +184,7 @@ export function videoApi(store: ReturnType<typeof openProjects> | Awaited<Return
       const disposition = `${action === "download" ? "attachment" : "inline"}; filename="teachscene-${id}.mp4"`;
       try {
         if ("storage" in entry && entry.storage === "s3" && "media" in renders) {
-          const versionId = await renders.media.verifyRemote(entry.fileKey, size, entry.sha256, AbortSignal.timeout(8000));
+          const versionId = await renders.media.verifyRemote(entry.fileKey, size, entry.sha256, AbortSignal.timeout(8000), entry.versionId);
           if (!versionId || versionId === "null") {
             return reject(409, "ARTIFACT_UNAVAILABLE", "This MP4 has no stable storage version. Enable bucket versioning and render it again.");
           }

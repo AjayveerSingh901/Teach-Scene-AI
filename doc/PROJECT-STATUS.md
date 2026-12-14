@@ -1,8 +1,18 @@
 # TeachScene AI project status
 
-Updated 14 December 2026 · V1 Instagram sharing updates
+Updated 14 December 2026 · V1 render reliability
 
-**Next task.** Check the local Share flow with a test account. Verify caption editing, explicit repost review, and removal from history. Keep scheduled publishing in V2.
+**MP4 verification (local).** Both tracks must start at zero and match the expected duration and end within two frames. Real MP4 regressions passed.
+
+**Narration labels (local).** Kokoro voices display names only, including previously saved exports. Voice selection and audio are unchanged.
+
+**Render reliability (local).** Atlas frees the worker during browser encoding. Kokoro rejects oversized words before queueing and identifies the scene. Older exports and retryable failures support narrator selection. Compound-interest revisions carry coin transactions through later illustrations. All 58 tests passed.
+
+**Upload recovery (local).** Expired Atlas leases are released independently of queue polling. New S3 exports retain their verified version for playback, downloads and Instagram. The same browser can resume cached uploads during an active session. Prebuilt composition copies are cleaned after rendering. All 62 tests passed.
+
+**Pre-push review.** Invalid whole-coin calculations now identify the affected scene. Inconsistent partial uploads reset to byte zero so the browser can resend its cached MP4. The local suite covers both cases.
+
+**Next task.** Check Help me plan and Use a format with live Gemini and microphone permission after deployment. Verify two concurrent browser exports against Atlas and private S3, including closing one tab. Check legacy narrator selection in Chrome. Check the local Share flow with a test account. Verify caption editing, explicit repost review, and removal from history. Keep scheduled publishing in V2.
 
 **Deployment checks.** Check the deployed revision and sign in through the intended public URL. Use a disposable project to test a private S3 upload, authenticated playback, seeking, download and Share. Compare the downloaded checksum with the approved export and confirm that anonymous and cross-account requests cannot read the object.
 
@@ -35,7 +45,7 @@ Local browser exports now draw the rounded panel outline above the artwork. Re-r
 | Area | Evidence and remaining work |
 | --- | --- |
 | Homepage, accounts, private projects | Public sign-up and Studio smoke checks passed. Atlas account and project data survived restart. Cross-account access was denied. |
-| Idea, planning and formats | Topic workflow implemented. Planning chat, dictation and reusable formats have local support. Atlas rejects saved format sources. Do not assume full SQLite parity. |
+| Idea, planning and formats | Atlas planning history and saved formats passed local MongoDB and Chrome checks with simulated Gemini and dictation. Public deployment pending. |
 | Storyboards and motion | Gemini generation and revision tested against Atlas development data. Illustrated motion and synchronized lessons reviewed locally. A label-only test fixture cannot establish visual quality. |
 | Narration | SQLite can use local Node Kokoro. Atlas uses browser Kokoro with ten US/UK voices. Nine segments completed in the public eclipse test. A paused upload resumed on reload. |
 | Studio browser export | Opt-in local SQLite flow verified in desktop Chrome from storyboard approval through Kokoro narration, MP4 verification, download and Share. Atlas with browser Kokoro and browser encoding produced a playable 66.54-second local MP4. Final Share and cancellation assertions need reconfirmation. |

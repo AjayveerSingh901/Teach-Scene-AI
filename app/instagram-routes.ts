@@ -211,7 +211,7 @@ export function instagramApi(workspace: ReturnType<typeof openProjects> | Awaite
       if (prior) return send(202, prior.post);
       try {
         if ("storage" in entry && entry.storage === "s3" && "media" in renders) {
-          await renders.media.verifyRemote(entry.fileKey, entry.video.bytes, entry.sha256, AbortSignal.timeout(8000));
+          await renders.media.verifyRemote(entry.fileKey, entry.video.bytes, entry.sha256, AbortSignal.timeout(8000), entry.versionId);
         } else {
           const file = await openVideo(id, entry.fileKey, entry.video.bytes, entry.sha256);
           await file.close();

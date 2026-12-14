@@ -8,6 +8,13 @@ import type { BridgeMeasurement } from "./bridge-measurement-data.mjs";
 export const visualTypes = ["circuit", "diagram", "process", "comparison", "chart", "callout", "braking-distance", "solar-eclipse", "paper-bridge", "illustrated"] as const;
 export type VisualType = typeof visualTypes[number];
 export type ReviewFlag = { code: string; message: string; blocking: boolean };
+export type CoinTransaction = {
+  startingBalance: number;
+  operation: "set" | "add" | "subtract" | "hold";
+  amount: number;
+  resultingBalance: number;
+};
+
 export type Scene = {
   id: string; title: string; narration: string; estimatedDurationMs: number;
   visual: {
@@ -21,6 +28,7 @@ export type Scene = {
       eclipsePhase?: keyof typeof ECLIPSE_PHASES;
       illustration?: Illustration;
       balanceDependent?: boolean;
+      transactions?: CoinTransaction[];
       paperBridgePhase?: keyof typeof PAPER_BRIDGE_PHASES;
     };
   };

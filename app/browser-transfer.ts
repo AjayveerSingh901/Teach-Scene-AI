@@ -3,7 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import { open, readFile, rename, rm } from "node:fs/promises";
+import { open, readFile, rename, rm, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import type { RenderJob } from "./render-types.js";
 
@@ -17,7 +17,8 @@ export const browserExport = hosted
 interface Pending {
   attempt: number;
   directory: string;
-  child: ChildProcess;
+  connected: () => boolean;
+  complete: () => void;
   uploading: boolean;
   offset?: number;
   total?: number;
@@ -29,9 +30,17 @@ export function awaitingExport(job: RenderJob) {
   return job.status === "running" && job.stage === "rendering" && pending.get(job.id)?.attempt === job.attempt;
 }
 
+// Atlas keeps only staged files and an upload callback while the browser encodes.
+export function registerUpload(directory: string, id: string, attempt: number, complete: () => void) {
+  const task = { directory, attempt, uploading: false, connected: () => true, complete };
+  pending.set(id, task);
+  return () => { if (pending.get(id) === task) pending.delete(id); };
+}
+
 export function attachBrowser(child: ChildProcess, directory: string, id: string, attempt: number) {
   if (!browserExport) return false;
-  const task = { child, directory, attempt, uploading: false };
+  const task = { directory, attempt, uploading: false, connected: () => child.connected,
+    complete: () => child.send({ browserComplete: true }, error => { if (error) child.kill(); }) };
   child.once("disconnect", () => {
     if (pending.get(id) === task) {
       pending.delete(id);
@@ -49,8 +58,13 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
   const task = pending.get(job.id);
   const reject = (status: number) => { req.resume(); res.writeHead(status).end(); };
   if (!task || task.attempt !== attempt || job.attempt !== attempt || job.status !== "running") return reject(409);
-  const { directory, child } = task;
-  if (req.method === "GET" && asset !== "video.mp4") {
+  const { directory } = task;
+  if (req.method === "GET" && asset === "video.mp4") {
+    if (task.uploading) return reject(409);
+    res.writeHead(200, {"Cache-Control": "no-store", "Content-Type": "application/json"});
+    return res.end(JSON.stringify({offset: task.offset ?? 0, total: task.total, checksum: task.checksum}));
+  }
+  if (req.method === "GET") {
     const timeline = asset === "timeline.json";
     const data = await readFile(timeline ? join(directory, asset) : join(directory, "audio", asset));
     if (!timeline) {
@@ -87,19 +101,20 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
   const path = join(directory, "browser.partial");
   task.uploading = true;
   let keep = false;
+  let rollback = offset;
   try {
     // Each worker has a unique directory. A fresh encoder may restart at byte zero.
     const file = await open(path, offset ? "a" : "w");
     let bytes = 0;
     try {
-      if ((await file.stat()).size !== offset) return reject(409);
+      if ((await file.stat()).size !== offset) { rollback = 0; return reject(409); }
       for await (const part of req.iterator({destroyOnReturn:false})) {
         bytes += part.length;
         if (bytes > length || pending.get(job.id) !== task) return reject(409);
         await file.writeFile(part);
       }
     } finally { await file.close(); }
-    if (bytes !== length || pending.get(job.id) !== task || !child.connected) return reject(409);
+    if (bytes !== length || pending.get(job.id) !== task || !task.connected()) return reject(409);
     if (offset + length < total) {
       Object.assign(task, {offset: offset + length, total, checksum});
       keep = true;
@@ -108,17 +123,22 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
     }
     const hash = createHash("sha256");
     for await (const part of createReadStream(path)) hash.update(part);
-    if (hash.digest("hex") !== checksum) return reject(422);
-    if (!await stillActive() || pending.get(job.id) !== task || !child.connected) return reject(409);
+    if (hash.digest("hex") !== checksum) { rollback = 0; return reject(422); }
+    if (!await stillActive() || pending.get(job.id) !== task || !task.connected()) return reject(409);
     await rename(path, join(directory, "rendering.mp4"));
-    if (pending.get(job.id) !== task || !child.connected) return reject(409);
+    if (pending.get(job.id) !== task || !task.connected()) return reject(409);
     pending.delete(job.id);
-    child.send({ browserComplete: true }, error => { if (error) child.kill(); });
+    task.complete();
     res.writeHead(202).end();
   } finally {
     if (!keep) {
-      task.offset = undefined;
-      await rm(path, {force:true}).catch(() => {});
+      // A broken request may have appended part of a chunk. Retain only acknowledged bytes.
+      if (rollback && pending.get(job.id) === task) {
+        await truncate(path, rollback).catch(() => { task.offset = undefined; });
+      } else {
+        task.offset = undefined;
+        await rm(path, {force:true}).catch(() => {});
+      }
     }
     task.uploading = false;
   }

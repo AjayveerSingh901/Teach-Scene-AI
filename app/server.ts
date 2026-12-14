@@ -232,10 +232,11 @@ async function initialize() {
     handleVideos = videoApi(projects);
     handleInstagram = instagramApi(projects, settings, instagram);
     const stopStoryboardWorker = projects.storyboards.start();
+    const stopPlanningWorker = projects.planning.start();
     const stopRenderWorker = projects.renders.start();
     const stopInstagramWorker = settings && instagram ? startInstagramWorker(projects, settings, instagram) : undefined;
     server.once("close", () => {
-      void Promise.allSettled([stopStoryboardWorker(), stopRenderWorker(), stopInstagramWorker?.()]).then(projects.close)
+      void Promise.allSettled([stopStoryboardWorker(), stopPlanningWorker(), stopRenderWorker(), stopInstagramWorker?.()]).then(projects.close)
         .catch(() => console.error("Could not close the Atlas workspace cleanly."));
     });
   } else {
