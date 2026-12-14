@@ -128,7 +128,7 @@ function TeachingGraphic({timeline, scene, index, elapsed, waterStage, motion, l
   );
 }
 
-export function CustomExplainer({timeline}) {
+export function CustomExplainer({timeline, AudioComponent = Audio}) {
   const frame = useCurrentFrame();
   const index = timeline.scenes.findIndex(scene => frame >= scene.startFrame && frame < scene.endFrame);
   const scene = timeline.scenes[index];
@@ -136,6 +136,7 @@ export function CustomExplainer({timeline}) {
   const caption = scene.captions.find(item => frame >= item.startFrame && frame < item.endFrame);
   const elapsed = frame - scene.cueFrame;
   const lesson = scene.visualType === 'illustrated' && isSimulation(scene.illustration);
+  const panel = lesson ? {left: 36, top: 408, width: 1008, height: 896} : {left: 68, top: 518, width: 914, height: 665};
   const supportsWaterStage = scene.visualType === "diagram" || scene.visualType === "process";
   const waterStage = supportsWaterStage && /water cycle/i.test(timeline.title)
     ? waterStages.findIndex(stage => stage.test(scene.title)) : -1;
@@ -151,17 +152,23 @@ export function CustomExplainer({timeline}) {
       color: '#f3ecfa', fontFamily: 'Arial, sans-serif'}}>
       {timeline.scenes.map(part => (
         <Sequence key={part.id} from={part.startFrame} durationInFrames={part.endFrame - part.startFrame} layout="none">
-          <Audio src={staticFile(part.asset)} />
+          <AudioComponent src={staticFile(part.asset)} />
         </Sequence>
       ))}
       <div style={{position: 'absolute', top: 114, left: 68, width: 914}}>
         <div style={{fontSize: 32, color: violet, fontWeight: 700, lineHeight: 1.15, overflowWrap: 'anywhere'}}>{timeline.title}</div>
         <h1 style={{fontSize: lesson ? (scene.title.length > 56 ? 44 : 62) : scene.title.length > 56 ? 52 : 76, lineHeight: 1.05, letterSpacing: -2, margin: '32px 0', overflowWrap: 'anywhere'}}>{scene.title}</h1>
       </div>
-      <div style={{...plate, position: 'absolute', ...(lesson ? {left: 36, right: 36, top: 408, height: 896} : {left: 68, right: 98, top: 518, height: 665}), overflow: 'hidden'}}>
+      <div style={{...plate, position: 'absolute', ...panel, boxSizing: 'border-box', borderColor: 'transparent', overflow: 'hidden'}}>
         <TeachingGraphic timeline={timeline} scene={scene} index={index} elapsed={elapsed}
           waterStage={waterStage} motion={motion} labelTargets={labelTargets} />
       </div>
+      {/* Draw above the clipped artwork so browser encoding preserves the rounded border. */}
+      <svg aria-hidden="true" width={panel.width} height={panel.height}
+        style={{position: 'absolute', left: panel.left, top: panel.top, pointerEvents: 'none'}}>
+        <rect x={1} y={1} width={panel.width - 2} height={panel.height - 2}
+          rx={plate.borderRadius - 1} fill="none" stroke={plateBorder} strokeWidth={2} />
+      </svg>
       {waterStage >= 0 && scene.labels && <div style={{position: 'absolute', top: 1200, left: 68, right: 98,
         display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6}}>
         {scene.labels.map((label, i) => {

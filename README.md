@@ -1,6 +1,6 @@
 # TeachScene AI
 
-The prototype turns a five-scene circuit storyboard into a vertical MP4 with narration, motion graphics and open captions. It also revises one spoken line and renders the result so timing and audio reuse can be compared.
+TeachScene AI turns a topic into a narrated vertical explainer with synchronized motion graphics and captions. Start with the [current status](doc/PROJECT-STATUS.md), [roadmap](doc/ROADMAP.md) and [development instructions](AGENTS.md). The standalone circuit proof is separate from the public Studio.
 
 ## Run the local studio
 
@@ -38,13 +38,13 @@ If the studio uses a custom `TEACHSCENE_DB_PATH`, use the same setting in the re
 
 ### Generate and revise a storyboard
 
-Open a project and enter your topic, notes, or draft script. Select **Save idea**, then **Create storyboard**. To request a revision, describe what should change and select a scene or the whole storyboard.
+Enter a topic title and an optional explanation in **Idea**. Select **Create storyboard** to save the idea and start generation. To request a revision, describe what should change and select a scene or the whole storyboard.
 
 New storyboards and revisions use Gemini. Set `GEMINI_API_KEY` in the ignored `.env` or process environment and restart the studio. The default is `gemini-flash-lite-latest`. Set `GEMINI_MODEL` to override it. Generation sends the selected saved idea to Gemini and can use provider quota.
 
 ### Preview and export
 
-Previously verified MP4s are available in **Video & Share**. Export support for new Gemini-generated visuals is pending.
+Choose one narrator and approve a storyboard. Open **Video** to select, preview and download a verified MP4. Open **Share** to prepare a post for that version. See the [production blocker](doc/PROJECT-STATUS.md) before testing hosted export.
 
 ### Run the Atlas Studio
 
@@ -58,17 +58,24 @@ $env:TEACHSCENE_PORT = '3001'
 npm run dev
 ```
 
-Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg, FFprobe, and the ElevenLabs credentials used for narration. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
+Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg and FFprobe. Atlas narration runs in the browser. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
 
 ### Configure Studio narration voices
 
-**Azure Speech F0.** Create a Speech resource on the F0 pricing tier. Set **AZURE_SPEECH_KEY** and **AZURE_SPEECH_REGION** (the resource region code) in your local environment or in the Render web service environment. When both settings are present, the Studio offers the Indian English voices **Neerja** and **Prabhat**, with Neerja selected by default. Use **Listen** to check a voice before generating a video. The render worker uses Azure word timings for captions and motion cues. ElevenLabs remains available for previously approved ElevenLabs jobs when its credentials are present.
+Atlas mode offers ten Kokoro voices in the browser. Choose **Listen** for a sample and keep the project tab open until narration finishes. The first use downloads the model and runtime. Reload the same project to resume an interrupted upload within the 30-minute inactivity window. Browser MP4 export is a [local prototype](#local-browser-export-prototype), separate from browser narration.
 
-**ElevenLabs.** The Studio uses the ElevenLabs catalog for new approvals when Azure Speech is unconfigured.
+For local SQLite Kokoro, run these commands from the repository root to install the separate local runtime and cache the model. Set `TEACHSCENE_LOCAL_KOKORO=true` in the ignored local `.env` and leave `TEACHSCENE_PUBLIC_ORIGIN` unset. Restart the Studio.
 
-Set **TEACHSCENE_VOICE_1** through **TEACHSCENE_VOICE_5** in the Render web service environment or in the local Studio environment. Each value uses **Name|ElevenLabsVoiceId**, for example **Talia|OZ0L6eISlOejga3XjDFt**. Blank slots are skipped, duplicate voice IDs use the first slot, and the first valid cloud voice is selected by default. Leave all five slots empty to use the legacy Studio catalog. Set **ELEVENLABS_API_KEY** to an account with access to the configured voices.
+```powershell
+npm.cmd install --prefix artifacts/kokoro kokoro-js@1.2.1
+Push-Location artifacts/kokoro
+node --input-type=module -e "import {KokoroTTS} from 'kokoro-js'; await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'cpu'})"
+Pop-Location
+```
 
-On Render, choose **Save and deploy** and reload the Studio when the deploy is live. Existing renders retain their approved voice and label. The standalone prototype still uses **ELEVENLABS_VOICE_ID**.
+Older Azure and ElevenLabs paths remain for other configurations. New Atlas approvals use Kokoro. The standalone prototype has its own provider setup below.
+
+### Private media storage
 
 Enable S3 Versioning before rendering for playback, downloads, and direct Instagram publishing. The web runtime and publishing worker sign the verified object version and need s3:GetObjectVersion. Unpublished render cleanup uses s3:DeleteObjectVersion for versioned objects. Render earlier unversioned S3 exports again after enabling versioning. [S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/versioning-workflows.html) [GetObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html) [DeleteObject permissions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObject.html)
 
@@ -96,6 +103,37 @@ Forward only `/integrations/instagram/callback` and `/integrations/instagram/med
 In **Video & Share**, choose a ready version and select **Share video → Connect Instagram → Review Reel → Publish Reel**. Confirm the test Reel and its AI disclosure in Instagram. Keep TeachScene AI and the HTTPS relay available until the upload finishes. For manual posting, the composer still offers **Download MP4** and **Copy caption**.
 
 The [project status](doc/PROJECT-STATUS.md) records feature progress and verification.
+
+## Browser rendering in local Studio
+
+Use desktop Chrome and the [local Kokoro setup](#configure-studio-narration-voices). Run one Studio process per development database. Stop any previous local Studio using that database first. Leave `TEACHSCENE_PUBLIC_ORIGIN` unset.
+
+```powershell
+$env:TEACHSCENE_STORAGE = 'sqlite'
+$env:TEACHSCENE_LOCAL_KOKORO = 'true'
+$env:TEACHSCENE_BROWSER_EXPORT = 'true'
+npm.cmd run dev
+```
+
+Open an illustrated storyboard in [My Videos](http://127.0.0.1:3000/studio), select a voice and approve the video. Keep the tab open until verification. SQLite prepares narration locally. Chrome encodes the motion, captions and audio at 1080 × 1920, then sends the MP4 back to the same Studio for verification. A refresh restarts encoding from the beginning while the worker is waiting. Reopen within 30 minutes of the handoff or retry the failed job. Cancel the job if the browser cannot encode.
+
+To return to server encoding, stop Studio, set `$env:TEACHSCENE_BROWSER_EXPORT = 'false'` and restart. Public origins always use server encoding. The older circuit composition and caption-only renders also use the server.
+
+For an isolated full workflow check after building, run `npm.cmd run browser:studio-check` with port 32657 free. It creates a fresh SQLite workspace under `artifacts/`, seeds a four-scene eclipse storyboard, and uses Chrome plus local Kokoro. It skips Gemini and stops before social publishing. Allow several minutes for narration and MP4 encoding.
+
+For an Atlas check, run `npm.cmd run browser:atlas-check` with a development Atlas connection in the ignored .env file, the cached Kokoro assets and port 32659 free. This creates temporary, randomly prefixed collections and removes them on exit. It uses browser narration, browser encoding and local disk storage. S3 and public delivery require separate verification.
+
+## Local browser export prototype
+
+This isolated page uses two bundled storyboard fixtures. The preparation command creates Heart WAV files with the local Node Kokoro model and builds the caption and motion timeline. Chrome handles all animation frames and MP4 encoding. The live Studio and production queue are separate.
+
+1. Follow [local Kokoro setup](#configure-studio-narration-voices) and install the root dependencies. Use a current desktop Chrome.
+2. Run `npm.cmd run browser:prepare` once from the repository root. Repeat after changing either fixture. Wait for both lessons to finish.
+3. Run `npm.cmd run browser:export` and open [the loopback preview](http://127.0.0.1:32652). Change `BROWSER_EXPORT_PORT` in both shells if that port is busy.
+4. Choose the eclipse or hydraulic lift, clip or full lesson, and resolution. Click **Render MP4**. Keep the tab open. Check playback, then download before refreshing. Export progress and undownloaded files are held in the tab.
+5. With the preview running, use a second terminal for `npm.cmd run browser:check -- --quick` or `npm.cmd run browser:check` for full exports. The checks use isolated headless Chrome and overwrite only their test downloads in `artifacts/browser-export/`. Stop the preview with Ctrl+C.
+
+The full check compares decoded AAC to the original narration in 5 ms windows. Inspect motion, text and timing visually as well. Tests block external requests, so a renderer usage report may fail during offline QA. The prototype assumes eligibility for the Remotion free license. Review licensing before any public integration.
 
 ## Run the local proof
 

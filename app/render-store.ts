@@ -1,3 +1,4 @@
+import { attachBrowser } from "./browser-transfer.js";
 import { fork, type ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -515,7 +516,7 @@ export function renderStore(db: DatabaseSync, transaction: <T>(operation: () => 
             fail();
           }
         });
-        child.send({ ...input, directory }, error => { if (error) fail(); });
+        child.send({ ...input, directory, browserExport: input.storyboard && "kind" in input.storyboard && input.storyboard.kind === "custom" && attachBrowser(child, directory, id, Number(row.attempt)) }, error => { if (error) fail(); });
       } catch {
         fail();
       }

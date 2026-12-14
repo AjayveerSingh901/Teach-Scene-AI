@@ -56,7 +56,7 @@ export async function verifyVideo(file, timeline, output, signal) {
   const durationSeconds = Number(format.duration);
   if (video?.codec_name !== 'h264' || video.width !== WIDTH || video.height !== HEIGHT ||
       video.r_frame_rate !== '30/1' || audio?.codec_name !== 'aac' ||
-      durationSeconds < 60 || durationSeconds > 120 ||
+      !Number.isFinite(durationSeconds) || durationSeconds < 60 || durationSeconds > 120 ||
       Math.abs(durationSeconds - timeline.durationInFrames / FPS) > 2 / FPS) {
     throw new Error('Encoded video did not match the expected media profile.');
   }

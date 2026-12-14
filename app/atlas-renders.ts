@@ -1,3 +1,4 @@
+import { attachBrowser } from "./browser-transfer.js";
 import { renderMemory, renderReasons } from "../prototype/render-diagnostics.mjs";
 import { markProjectRendering, MissingRenderClaim } from "./atlas-render-claim.mjs";
 import { speechChunks } from "../prototype/kokoro.mjs";
@@ -39,7 +40,7 @@ function prepareBrowser(job: RenderJob, voice: NarrationSettings | null) {
   return { claimToken: randomUUID(), leaseUntilMs: Date.now() + speechLeaseMs, nextChunk: 0, audioBytes: 0 };
 }
 
-function runRenderer(input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
+function runRenderer(job: RenderJob, input: ReturnType<typeof renderInput>, narration: NarrationSettings | null, directory: string,
     signal: AbortSignal, progress: (value: Progress) => void, browserTracks?: Awaited<ReturnType<typeof browserTrack>>[]) {
   signal.throwIfAborted();
   return new Promise<RenderWorkerReport>((resolve, reject) => {
@@ -87,7 +88,7 @@ function runRenderer(input: ReturnType<typeof renderInput>, narration: Narration
       if (signal.aborted) reject(signal.reason);
       else resolve(terminal ?? { failed: true });
     });
-    child.send({ storyboard: input, narration, directory, browserTracks }, error => { if (error) child.kill(); });
+    child.send({ browserExport: "kind" in input && input.kind === "custom" && attachBrowser(child, directory, job.id, job.attempt), storyboard: input, narration, directory, browserTracks }, error => { if (error) child.kill(); });
   });
 }
 
@@ -328,7 +329,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           delete row.audio;
         }
         operation = "worker";
-        const report = await runRenderer(input, row.narration, directory, signal, progress, tracks.length ? tracks : undefined);
+        const report = await runRenderer(row.job, input, row.narration, directory, signal, progress, tracks.length ? tracks : undefined);
         const info = report.ready;
         if (!info) {
           const failure = report.durationOutsideRange ? { code: "NARRATION_DURATION_OUT_OF_RANGE",

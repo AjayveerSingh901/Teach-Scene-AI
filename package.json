@@ -13,7 +13,12 @@
     "recover-local-projects": "node --env-file-if-exists=.env dist/recover-local-projects.mjs",
     "typecheck": "tsc --project tsconfig.json",
     "prototype": "node --env-file-if-exists=.env prototype/run.mjs",
-    "test": "node --test prototype/*.test.mjs"
+    "test": "node --test prototype/*.test.mjs",
+    "browser:prepare": "node scripts/browser-export/prepare.mjs",
+    "browser:export": "node scripts/browser-export/server.mjs",
+    "browser:atlas-check": "node --env-file-if-exists=.env scripts/browser-export/studio-check.mjs --atlas",
+    "browser:studio-check": "node scripts/browser-export/studio-check.mjs",
+    "browser:check": "node scripts/browser-export/check.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1185.0",
@@ -29,11 +34,14 @@
   "devDependencies": {
     "@fontsource-variable/hanken-grotesk": "5.3.0",
     "@fontsource/space-mono": "5.3.0",
+    "@remotion/media": "4.0.548",
+    "@remotion/web-renderer": "4.0.548",
     "@types/node": "22.20.7",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.1",
     "kokoro-js": "1.2.1",
+    "playwright-core": "1.66.0",
     "tailwindcss": "3.4.19",
     "typescript": "7.0.2"
   }

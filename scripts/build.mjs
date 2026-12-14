@@ -15,6 +15,11 @@ buildStylesheet("auth", ["--config", "scripts/auth-tailwind.mjs"]);
 
 await Promise.all([
   build({
+    entryPoints: ["app/browser-encoder.jsx"],
+    outdir: "dist/assets",
+    bundle: true, minify: true, format: "esm", target: "es2022",
+  }),
+  build({
     entryPoints: ["app/studio.tsx", "app/studio.css"],
     outdir: "dist/assets",
     bundle: true,

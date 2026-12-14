@@ -10,3 +10,6 @@ dist/
 !/doc/PIPELINE-OUTLINE.md
 !/doc/PRD.md
 !/doc/SYSTEM-DESIGN.md
+!/doc/DEVELOPMENT-HISTORY.md
+!/doc/ROADMAP.md
+!/doc/ARCHITECTURE-DECISIONS.md

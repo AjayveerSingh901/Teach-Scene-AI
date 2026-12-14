@@ -1,0 +1,18 @@
+# TeachScene AI architecture decisions
+
+Last reviewed 14 December 2026. Read [project status](PROJECT-STATUS.md) for implementation evidence and the [roadmap](ROADMAP.md) for planned work.
+
+| Decision | State | Reason and consequence |
+| --- | --- | --- |
+| Public sign-up and real generation for each creator | Product requirement | Protect project ownership and private media. A demo-only experience or a worker tied to the owner’s laptop would limit independent use. |
+| Topic title plus optional explanation | Implemented | Keep the entry flow short. Create storyboard persists the idea and starts generation. Preserve legacy draft content when editing. |
+| Review before rendering | Implemented | Gemini generates narration and visual instructions. Keep revisions and identify the exact storyboard used by each render, including after failure. |
+| One voice per video and automatic captions | Implemented | Keep narration consistent. A Share post caption is separate from captions inside the video. |
+| Kokoro for new hosted narration | Implemented | Avoid dependence on paid speech credentials. Browser model download and device memory are real costs. SQLite supports local Kokoro. Legacy provider paths may still exist. |
+| SQLite locally, Atlas in production | Implemented | Maintain a simple local workspace and hosted account and queue persistence. Verify each backend independently. |
+| Private versioned S3 exports | Implemented, production verification pending | Playback, downloads and Instagram transfer must use the same verified object version. Keep signing credentials server-side. |
+| Docker prebuild for server rendering | Deployed in 0613ae2 | Eliminated the observed runtime bundling failure. The subsequent 512 MB memory failure during encoding remains a separate constraint. |
+| Browser MP4 export in V1 | Opt-in local SQLite integration verified in desktop Chrome | Reduce server memory pressure while allowing real public generation. Users can keep the tab open. Device compatibility and performance must be measured. |
+| Hybrid browser and cloud rendering in V2 | Planned | Preserve server code for independent cloud rendering later. No hosting purchase, subscription model or automatic routing policy is approved. |
+
+When a decision changes, record the date, evidence, replacement decision and affected rollout. Preserve earlier observations in [development history](DEVELOPMENT-HISTORY.md).

@@ -1,3 +1,4 @@
+import { browserMode, runBrowserExport } from "./browser-export.js";
 import { narrateInBrowser } from "./browser-speech.js";
 import { videoScreenHref } from "./video-links.js";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,23 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
   const active = job?.status === "queued" || job?.status === "running";
   const jobId = active ? job.id : null;
   const [speechMessage, setSpeechMessage] = useState("");
+  const [encoding, setEncoding] = useState<{message: string; percent: number} | null>(null);
+  const exportAttempt = job?.browserExport && job.type === "render" && job.status === "running" &&
+    job.stage === "rendering" ? job.attempt : null;
+  useEffect(() => {
+    setEncoding(null);
+    if (!jobId || !exportAttempt) return;
+    const controller = new AbortController();
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    const report = (message: string, percent: number) => {
+      if (!controller.signal.aborted) setEncoding({message, percent});
+    };
+    void runBrowserExport(jobId, exportAttempt, controller.signal, report).catch(() => {
+      report("Browser export paused. Reload in desktop Chrome to restart encoding, or cancel this render.", 0);
+    }).finally(() => window.removeEventListener("beforeunload", warn));
+    return () => { controller.abort(); window.removeEventListener("beforeunload", warn); };
+  }, [jobId, exportAttempt]);
   const speechAttempt = active && job.browserVoice ? job.attempt : null;
   useEffect(() => {
     setSpeechMessage("");
@@ -96,7 +114,7 @@ export function useRenderApproval(projectUrl: string, initialJob: RenderJob | nu
       setSubmitting(false);
     }
   }
-  return { job, active, submitting, notice: notice || (speechAttempt ? speechMessage : ""),
+  return { job: exportAttempt && encoding && job ? {...job, progressPercent: encoding.percent} : job, active, submitting, notice: notice || (exportAttempt && encoding?.message) || (speechAttempt ? speechMessage : ""),
     approve: (storyboardVersionId: string, voicePreset: VoicePreset, onAccepted: (job: RenderJob) => void) =>
       submit(projectUrl + "/render-jobs", JSON.stringify({ storyboardVersionId, voicePreset }), onAccepted),
     rerender: (sourceVideoVersionId: string, onAccepted: (job: RenderJob) => void) =>
@@ -145,7 +163,7 @@ export function RenderProgress({ job, notice }: { job: RenderJob | null; notice:
     <section className="panel render-progress" aria-label="Video generation">
       {headline && <h2 role="status">{headline}</h2>}
       {job && job.attempt > 1 && <p className="context">Attempt {job.attempt}</p>}
-      {notice && <p className={job?.browserVoice ? "context" : "notice"} role={job?.browserVoice ? "status" : "alert"}>{notice}</p>}
+      {notice && <p className={job?.browserVoice || job?.browserExport ? "context" : "notice"} role={job?.browserVoice || job?.browserExport ? "status" : "alert"}>{notice}</p>}
       {job?.failure && <p className="notice" role="alert">{job.failure.message}</p>}
       {job?.status === "succeeded" ? <p className="description">The finished MP4 was verified and saved.</p> : job && (
         <>
@@ -194,7 +212,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
             <h2 id="recovery-title">{job.failure?.code === "RENDER_INTERRUPTED" ? "Rendering was interrupted" : "Render failed"}</h2>
             <p className="description" role="status">{job.failure?.message ?? "The approved storyboard is still saved."}</p>
             <p className="context">Stopped at {stageLabel[job.stage].toLowerCase()}</p>
-            {notice && <p className={job?.browserVoice ? "context" : "notice"} role={job?.browserVoice ? "status" : "alert"}>{notice}</p>}
+            {notice && <p className={job?.browserVoice || job?.browserExport ? "context" : "notice"} role={job?.browserVoice || job?.browserExport ? "status" : "alert"}>{notice}</p>}
             {job.failure?.retryable ? <>
               <button type="button" className="button primary" disabled={retrying} onClick={() => onRetry()}>
                 {retrying ? "Queuing render…" : "Retry render"}
@@ -244,7 +262,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
           </div>
         </div>
         {job.attempt > 1 && <p className="context">Attempt {job.attempt}</p>}
-        {notice && <p className={job?.browserVoice ? "context" : "notice"} role={job?.browserVoice ? "status" : "alert"}>{notice}</p>}
+        {notice && <p className={job?.browserVoice || job?.browserExport ? "context" : "notice"} role={job?.browserVoice || job?.browserExport ? "status" : "alert"}>{notice}</p>}
         <RenderStages job={job} compact />
       </div>
       <aside className="panel render-illustration" aria-hidden="true">
@@ -261,7 +279,7 @@ export function RenderScreen({ title, job, notice, videoId, retrying, canReviseS
       </aside>
       <footer className="render-job-footer">
         <a className="button render-back-library" href="/studio"><LibraryIcon name="back" />Back to My Videos</a>
-        <p>{job.browserVoice ? "Keep this tab open until narration finishes. Reopen the project to resume." : "Your video will keep rendering if you leave."}</p>
+        <p>{browserMode && !captionRender ? "Keep this tab open until verification. Reopening the project restarts unfinished encoding." : job.browserVoice ? "Keep this tab open until narration finishes. Reopen the project to resume." : "Your video will keep rendering if you leave."}</p>
         <button type="button" className="button render-cancel-button" disabled={retrying} onClick={onCancel}>
           {retrying ? "Cancelling…" : "Cancel rendering"}
         </button>

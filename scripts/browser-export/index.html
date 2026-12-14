@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser export · TeachScene AI</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0e0b14;color:#f8f5ff;font:16px/1.5 system-ui}
+main{max-width:950px;margin:auto;padding:4vh 22px}header{display:flex;align-items:center;gap:12px;font-weight:750;border-bottom:1px solid #393249;padding-bottom:22px}header span{color:#c7aeff;font-weight:500;margin-left:auto}
+section{display:grid;grid-template-columns:1fr 330px;gap:7%;align-items:center;padding-top:5vh}
+h1{font-size:clamp(30px,4vw,44px);letter-spacing:-.05em;margin:0}p,small{color:#c0b9cd}label{display:block;font-size:14px;margin:18px 0 6px}
+select,button,a{font:inherit;color:inherit;background:#201a2c;padding:11px 14px;border-radius:10px;border:1px solid #4c405f}
+select{width:100%}button,a{cursor:pointer;font-weight:600}#start,a{background:#7136ca;border-color:#874ce6}button:disabled{opacity:.47;cursor:default}
+footer{margin:24px 0 14px;display:flex;gap:12px}progress{width:100%;accent-color:#bc97ff}#status{display:block;min-height:52px;overflow-wrap:anywhere;color:#e0ccff;font-size:14px}
+aside{text-align:center}video,#placeholder{display:grid;place-content:center;aspect-ratio:9/16;background:#191422;border-radius:16px;width:100%;border:1px solid #372d49;color:#c6b6df}
+#placeholder[hidden]{display:none}#details{font-size:14px}a{display:block;text-decoration:none}
+@media(max-width:760px){section{display:block}aside{max-width:320px;margin:20px auto}}
+</style></head><body><main>
+<header><svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#cda8ff" stroke-width="1.6"><rect x="1" y="1" width="32" height="32" rx="9"/><path d="M13 10L24 17L13 24Z" fill="#cda8ff"/></svg>TeachScene AI<span>Local prototype</span></header>
+<section><div><h1>Browser export</h1><p>Keep this tab open until the MP4 is ready. Download the file before refreshing.</p>
+<label for="lesson">Lesson</label><select id="lesson"><option value="eclipse">How a solar eclipse works</option><option value="lift">How a hydraulic lift works</option></select>
+<label for="length">Duration</label><select id="length"><option value="short">3 seconds · Scene 2</option><option value="full">Full lesson</option></select>
+<label for="width">Vertical resolution</label><select id="width"><option value="1080">1080 × 1920</option><option value="720">720 × 1280</option></select>
+<p>Heart · Kokoro <small> / Prepared narration · 30 fps</small></p>
+<footer><button id="start">Render MP4</button><button id="cancel" disabled>Cancel</button></footer>
+<progress id="progress" value="0" max="1" aria-label="Export progress"></progress><output id="status" aria-live="polite">Ready to render in this browser</output></div>
+<aside><div id="placeholder">Video preview</div><div id="result" hidden><video id="player" controls playsinline></video><p id="details"></p><a id="dl">Download MP4</a></div></aside></section>
+</main><script type="module" src="/client.js"></script></body></html>

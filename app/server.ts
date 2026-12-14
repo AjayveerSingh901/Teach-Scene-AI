@@ -1,3 +1,4 @@
+import { browserExport } from "./browser-transfer.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -33,6 +34,7 @@ if (upstreamHost) hosts.add(upstreamHost);
 const storage = process.env.TEACHSCENE_STORAGE ?? "sqlite";
 if (storage !== "sqlite" && storage !== "atlas") throw new Error("TEACHSCENE_STORAGE must be sqlite or atlas.");
 const files = new Map([
+  ...(browserExport ? [["/assets/browser-encoder.js", ["assets/browser-encoder.js", "text/javascript; charset=utf-8"]]] : []),
   ["/assets/auth.css", ["assets/auth.css", "text/css; charset=utf-8"]],
   ["/assets/auth.js", ["assets/auth.js", "text/javascript; charset=utf-8"]],
   ["/studio", ["index.html", "text/html; charset=utf-8"]],
@@ -59,6 +61,11 @@ const files = new Map([
   route,
   { type, body: readFileSync(new URL(path, import.meta.url)) },
 ] as const));
+
+if (browserExport) {
+  const page = files.get("/studio")!;
+  files.set("/studio", { ...page, body: Buffer.from(page.body.toString().replace('<html lang="en">', '<html lang="en" data-browser-export>')) });
+}
 
 function sendJson(response: ServerResponse, status: number, body: object, head: boolean) {
   response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });

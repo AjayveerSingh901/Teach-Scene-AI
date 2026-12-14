@@ -1,3 +1,4 @@
+import { awaitingExport, browserExport, browserTransfer } from "./browser-transfer.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { MAX_EXPLANATION_LENGTH, projectIdPattern, projectStages } from "./project-types.js";
 import type { DraftWrite, ProjectInput } from "./project-types.js";
@@ -147,6 +148,19 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
     }
 
     try {
+      const transfer = /^\/api\/v1\/jobs\/([^/]+)\/export\/(\d+)\/(timeline\.json|scene_\d+\.wav|video\.mp4)$/.exec(url.pathname);
+      if (browserExport && transfer) {
+        const [, id, attempt, asset] = transfer;
+        const job = projectIdPattern.test(id) ? await store.renders.get(id) : undefined;
+        if (!job || !await store.owns(job.projectId, accountId)) {
+          request.resume();
+          throw new RequestError(404, "JOB_NOT_FOUND", "This render could not be found.");
+        }
+        return await browserTransfer(request, response, url, job, Number(attempt), asset, async () => {
+          const current = await store.renders.get(id);
+          return current?.status === "running" && current.attempt === job.attempt;
+        });
+      }
       const speech = /^\/api\/v1\/jobs\/([^/]+)\/speech\/(\d+)(?:\/(\d+))?$/.exec(url.pathname);
       if (speech && !("planning" in store)) {
         const [, id, attempt, index] = speech;
@@ -397,6 +411,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           : (await store.renders.get(id)) ?? (await store.storyboards.getJob(id)) ?? ("planning" in store ? store.planning.get(id) : undefined));
         if (!result || !await store.owns(result.projectId, accountId)) throw new RequestError(404, resource === "jobs" ? "JOB_NOT_FOUND" : "VERSION_NOT_FOUND",
           "This storyboard resource could not be found.");
+        if ("attempt" in result && awaitingExport(result)) return write(200, JSON.stringify({...result, browserExport: true}));
         return write(200, JSON.stringify(result));
       }
       if (collection || formatCollection) {

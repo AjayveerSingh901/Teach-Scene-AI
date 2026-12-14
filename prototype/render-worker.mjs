@@ -35,7 +35,7 @@ process.on('message', message => {
 });
 process.on('disconnect', () => { if (!finished) process.exit(1); });
 
-process.once('message', async ({storyboard, caption, directory, narration, browserTracks}) => {
+process.once('message', async ({storyboard, caption, directory, narration, browserTracks, browserExport}) => {
   const report = (message) => process.send(message);
   let stage = caption ? 'timing' : 'narrating';
   let narrating = false;
@@ -85,7 +85,7 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
     let lastPercent = 0;
     const renderOptions = {
       onPhase: phase => report({phase}),
-      browserExecutable: browserPath(), signal, cancelSignal,
+      browserExecutable: browserExport ? undefined : browserPath(), signal, cancelSignal,
       onProgress: ({progress: fraction}) => {
         const percent = Math.min(99, Math.floor(fraction * 100));
         if (percent > lastPercent) {
@@ -95,6 +95,16 @@ process.once('message', async ({storyboard, caption, directory, narration, brows
       },
     };
     if (baseVideo) await renderCaptionVideo(baseVideo, timeline, patches, staged, audio, renderOptions);
+    else if (browserExport) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Browser export timed out.')), 30 * 60 * 1000);
+        const finish = () => { clearTimeout(timer); resolve(); };
+        signal.addEventListener('abort', finish, {once:true});
+        process.on('message', message => { if (message.browserComplete) finish(); });
+        report({awaitBrowser: true});
+      });
+      signal.throwIfAborted();
+    }
     else await renderVideo(timeline, staged, audio, renderOptions);
 
     stage = 'verifying';

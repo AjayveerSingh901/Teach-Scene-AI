@@ -1,0 +1,54 @@
+{
+  "kind": "custom",
+  "title": "How a Hydraulic Lift Works",
+  "scenes": [
+    {
+      "id": "scene_1",
+      "title": "One car, two pistons",
+      "narration": "How can a small push lift a heavy car? Look at the blue liquid. It fills two connected cylinders. The narrow cylinder on the left holds a small piston. The wide one on the right supports a platform, with the car resting on top.",
+      "cue": "blue liquid",
+      "visualType": "illustrated",
+      "motion": "Trace the connected fluid chambers beneath the car and identify both pistons.",
+      "illustration": {
+        "lesson": "lift",
+        "step": "setup"
+      }
+    },
+    {
+      "id": "scene_2",
+      "title": "A small push",
+      "narration": "Now press down on the small piston. The liquid resists being squeezed into less space. The added pressure spreads throughout the enclosed fluid. As liquid moves through the connecting pipe, the wider piston begins to rise. Watch the two fluid levels change together.",
+      "cue": "press down",
+      "visualType": "illustrated",
+      "motion": "Press the narrow piston. The fluid level drops on the left and lifts the platform slightly.",
+      "illustration": {
+        "lesson": "lift",
+        "step": "press"
+      }
+    },
+    {
+      "id": "scene_3",
+      "title": "Why the car rises",
+      "narration": "The car rises as the small piston continues downward. The pressure increase acts across a larger area on the right, producing a greater upward force. The tradeoff is distance. The small piston moves much farther than the car rises during the same stroke.",
+      "cue": "rises as",
+      "visualType": "illustrated",
+      "motion": "Continue the stroke. The wider piston raises the platform and car together.",
+      "illustration": {
+        "lesson": "lift",
+        "step": "rise"
+      }
+    },
+    {
+      "id": "scene_4",
+      "title": "The return stroke",
+      "narration": "To lower the platform, let the fluid return slowly to the smaller cylinder. The weight of the car pushes the large piston down, while the small piston moves back up. The same fluid stays inside the system, ready for the next lift.",
+      "cue": "lower the platform",
+      "visualType": "illustrated",
+      "motion": "Lower the platform and car together as fluid returns to the narrow cylinder.",
+      "illustration": {
+        "lesson": "lift",
+        "step": "lower"
+      }
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "kind": "custom",
+  "title": "How a solar eclipse works",
+  "scenes": [
+    {
+      "id": "scene_1",
+      "title": "Before the eclipse",
+      "narration": "Follow the Moon as it moves between the Sun and Earth. The Sun lights up the side of the Moon that faces it, and the Moon throws a shadow into space. At first, the shadow passes above Earth in this diagram. People on Earth can still see the Sun.",
+      "cue": "Follow the Moon",
+      "visualType": "solar-eclipse",
+      "motion": "The Moon moves toward alignment while its shadow passes above Earth.",
+      "eclipsePhase": "approach",
+      "cueAction": "The Moon moves toward alignment while its shadow passes above Earth."
+    },
+    {
+      "id": "scene_2",
+      "title": "The shadow reaches Earth",
+      "narration": "The bodies line up as the Moon continues along its orbit. Watch the shadow slide down until it touches Earth. The Moon may look small here, but it is much nearer to Earth than the Sun is. That is how it can block the bright disk of the Sun from view.",
+      "cue": "The bodies line up",
+      "visualType": "solar-eclipse",
+      "motion": "The Moon moves between the Sun and Earth, bringing its shadow onto Earth.",
+      "eclipsePhase": "alignment",
+      "cueAction": "The Moon moves between the Sun and Earth, bringing its shadow onto Earth."
+    },
+    {
+      "id": "scene_3",
+      "title": "A small region goes dark",
+      "narration": "Notice the narrow shadow on the surface of Earth. People directly inside the darkest part of that shadow can see the Sun completely covered for a short time. People nearby may see only part of the Sun covered. People well outside the shadow do not see an eclipse at all.",
+      "cue": "Notice the narrow shadow",
+      "visualType": "solar-eclipse",
+      "motion": "The shadow moves over a small region of Earth where the eclipse is visible.",
+      "eclipsePhase": "footprint",
+      "cueAction": "The shadow moves over a small region of Earth where the eclipse is visible."
+    },
+    {
+      "id": "scene_4",
+      "title": "After the eclipse",
+      "narration": "The Moon moves onward and the shadow slips off Earth. From the ground, the bright part of the Sun comes back into view. The next new Moon does not always bring another eclipse because the Moon usually passes a little above or below the line between Earth and the Sun.",
+      "cue": "The Moon moves onward",
+      "visualType": "solar-eclipse",
+      "motion": "The Moon moves out of alignment and its shadow passes below Earth.",
+      "eclipsePhase": "departure",
+      "cueAction": "The Moon moves out of alignment and its shadow passes below Earth."
+    }
+  ]
+}

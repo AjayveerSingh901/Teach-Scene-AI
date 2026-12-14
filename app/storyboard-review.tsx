@@ -1,3 +1,4 @@
+import { browserMode } from "./browser-export.js";
 import { isSimulation } from "../prototype/lesson-motion.mjs";
 import { NarrationPicker } from "./narration-picker.js";
 import { narrationLabel, type VoicePreset } from "./render-types.js";
@@ -293,6 +294,7 @@ export function StoryboardReview({ id, projectTitle, currentId, currentRevision,
             </div>
             <ReviewHistory board={board} currentId={currentId} earlierIds={earlierIds} revising={Boolean(revision)} onReview={onReview} />
           </div>
+          {browserMode && isCurrent && (!approved || onRestart) && <p className="context">Video renders on this device. Keep this tab open until verification.</p>}
           {isCurrent && (approved && approvedVoice ? <p className="board-voice-picker">Narrator: {narrationLabel(approvedVoice, approvedVoiceLabel)}</p> :
             !approved && <NarrationPicker value={voice} onChange={setVoice} disabled={busy || approving} />)}
           <div className="board-actionbar">

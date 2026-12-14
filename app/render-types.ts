@@ -39,6 +39,7 @@ export type RenderJob = {
   status: "queued" | "running" | "succeeded" | "failed";
   stage: RenderStage;
   browserVoice?: string;
+  browserExport?: boolean;
   progressPercent: number | null;
   input: { storyboardVersionId: string; voicePreset: VoicePreset; voiceLabel?: string; baseVideoVersionId?: string; sourceVideoVersionId?: string };
   result: { videoVersionId: string; becameLatestReady: boolean } | null;
