@@ -28,7 +28,6 @@ export function PostComposer({ version, onClose, backTarget, instagramReturn }: 
   const [error, setError] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const [reload, setReload] = useState(0);
-  const heading = useRef<HTMLHeadingElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const leaving = useRef(false);
   const instagramCaptionKey = `teachscene:instagram-caption:${version.id}`;
@@ -41,7 +40,6 @@ export function PostComposer({ version, onClose, backTarget, instagramReturn }: 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    heading.current?.focus({ preventScroll: true });
     return () => controller.abort();
   }, []);
 
@@ -178,7 +176,7 @@ export function PostComposer({ version, onClose, backTarget, instagramReturn }: 
 
   return <section className="panel share-composer" aria-labelledby="post-composer-heading">
     {backTarget ? createPortal(backButton, backTarget) : backButton}
-    <h1 id="post-composer-heading" ref={heading} tabIndex={-1}>Draft your post</h1>
+    <h1 id="post-composer-heading">Draft your post</h1>
     <p className="description">Write a caption for the selected export, then copy it or review your Reel.</p>
     {error && <p className="notice" role="alert">{error}</p>}
     {!saved && (error ? <button type="button" className="button" onClick={() => setReload(value => value + 1)}>Reload draft</button>
@@ -219,7 +217,7 @@ export function PostComposer({ version, onClose, backTarget, instagramReturn }: 
         <button type="button" className="button" onClick={() => writeCaption(suggestion)}>Apply draft</button>
       </div>}
     </>}
-    <InstagramPanel videoUrl={url} caption={caption} ready={Boolean(saved) && !invalid && !saving && !conflict}
+    <InstagramPanel editCaption={() => textarea.current?.focus()} videoUrl={url} caption={caption} ready={Boolean(saved) && !invalid && !saving && !conflict}
       returnStatus={instagramReturn ?? null} beforeConnect={() => {
         if (dirty && saved) {
           try {

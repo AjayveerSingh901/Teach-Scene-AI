@@ -1,8 +1,10 @@
 # TeachScene AI project status
 
-Updated 14 December 2026 · V1 local Studio browser export
+Updated 14 December 2026 · V1 Instagram sharing updates
 
-**Next task.** Check the deployed revision and sign in through the intended public URL. Use a disposable project to test a private S3 upload, authenticated playback, seeking, download and Share. Compare the downloaded checksum with the approved export and confirm that anonymous and cross-account requests cannot read the object.
+**Next task.** Check the local Share flow with a test account. Verify caption editing, explicit repost review, and removal from history. Keep scheduled publishing in V2.
+
+**Deployment checks.** Check the deployed revision and sign in through the intended public URL. Use a disposable project to test a private S3 upload, authenticated playback, seeking, download and Share. Compare the downloaded checksum with the approved export and confirm that anonymous and cross-account requests cannot read the object.
 
 **Public testing.** The rounded panel fix applies to newly rendered illustrated videos. Existing MP4s keep their original frames. Hosted Atlas with a configured S3 bucket now defaults to browser encoding for illustrated videos in the working tree. Set TEACHSCENE_BROWSER_EXPORT=false to roll back. Deployment and live verification remain pending. The last observed hosted full render on `0613ae2` ran out of memory.
 
@@ -40,7 +42,7 @@ Local browser exports now draw the rounded panel outline above the artwork. Re-r
 | Browser export prototype | Local desktop Chrome encoded both animated lessons with captions and prepared Kokoro audio at 1080p and 720p. Uses fixtures outside Studio. Mobile and background tabs remain untested. |
 | Video and recovery | Local exports, version selection, cancellation and retries tested. Local Atlas-mode test produced a 69.85-second H.264/AAC MP4 using a mirrored model and disk storage. Full hosted export is blocked. |
 | Private media | Version-specific S3 validation and signing tested with mocks. Verify a completed public upload, playback, download and persistence before declaring delivery live. |
-| Social publishing | Per-export drafts, AI caption suggestions and Instagram connection/publishing code exist. Mock checks passed. Live OAuth and Reel publication are pending. Scheduling is planned. |
+| Social publishing | Per-export drafts, AI caption suggestions and Instagram connection/publishing code exist. The owner screenshot shows @teachsceneai connected and a published Reel. Local changes add Repost Reel, Copy link and history-only removal. Live repost verification is pending. Scheduling is V2. |
 
 ## Production incident to remember
 

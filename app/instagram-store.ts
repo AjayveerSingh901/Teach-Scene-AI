@@ -44,7 +44,17 @@ export const instagramMigration = `
   PRAGMA user_version = 12;
 `;
 
+export const instagramHistoryMigration = `
+  ALTER TABLE instagram_posts ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE instagram_posts ADD COLUMN repost_of TEXT;
+  DROP INDEX one_instagram_post_per_destination_and_version;
+  CREATE UNIQUE INDEX instagram_pending_post ON instagram_posts(video_id,destination_id)
+    WHERE status NOT IN ('failed','published');
+  PRAGMA user_version = 20;
+`;
+
 export type InstagramPostRow = {
+  repost_of?: string | null; hidden?: number;
   id: string; owner_id: string; video_id: string; destination_id: string; username: string; caption: string;
   request_key: string; status: InstagramPost["status"]; container_id: string | null; permalink: string | null;
   message: string | null; created_at_ms: number; media_until_ms: number; status_checks: number;
@@ -77,11 +87,18 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
   const invalidateState = db.prepare("DELETE FROM instagram_oauth_states WHERE owner_id=?");
   const byId = db.prepare("SELECT * FROM instagram_posts WHERE id=?");
   const byKey = db.prepare("SELECT * FROM instagram_posts WHERE owner_id=? AND request_key=?");
-  const existing = db.prepare("SELECT id FROM instagram_posts WHERE video_id=? AND destination_id=? AND status!='failed'");
+  const latest = db.prepare(`SELECT id FROM instagram_posts WHERE owner_id=? AND video_id=? AND destination_id=?
+    AND status='published' ORDER BY rowid DESC LIMIT 1`);
+  function latestPublished(owner: string, video: string, destination: string) {
+    return latest.get(owner, video, destination)?.id as string | undefined;
+  }
+  const remove = db.prepare(`UPDATE instagram_posts SET hidden=1 WHERE id=? AND owner_id=? AND video_id=?
+    AND status IN ('failed','published')`);
+  const existing = db.prepare("SELECT id FROM instagram_posts WHERE video_id=? AND destination_id=? AND status NOT IN ('failed','published')");
   const addPost = db.prepare(`INSERT INTO instagram_posts
-    (id,owner_id,video_id,destination_id,username,caption,request_key,status,created_at_ms,media_until_ms,next_check_ms)
-    VALUES (?,?,?,?,?,?,?,'queued',?,?,?)`);
-  const history = db.prepare("SELECT * FROM instagram_posts WHERE owner_id=? AND video_id=? ORDER BY rowid DESC LIMIT 20");
+    (id,owner_id,video_id,destination_id,username,caption,request_key,status,created_at_ms,media_until_ms,next_check_ms,repost_of)
+    VALUES (?,?,?,?,?,?,?,'queued',?,?,?,?)`);
+  const history = db.prepare("SELECT * FROM instagram_posts WHERE owner_id=? AND video_id=? AND hidden=0 ORDER BY rowid DESC LIMIT 20");
   const next = db.prepare(`SELECT id FROM instagram_posts
     WHERE status IN ('queued','preparing','processing','publishing','checking') AND next_check_ms<=?
     AND (claim_token IS NULL OR claim_until_ms<=?) ORDER BY next_check_ms,rowid LIMIT 1`);
@@ -103,23 +120,23 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
 
   const getConnection = (owner: string) => connection.get(owner) as Connection | undefined;
 
-  function replay(owner: string, video: string, destination: string, caption: string, key: string) {
+  function replay(owner: string, video: string, destination: string, caption: string, key: string, repostOf: string | null = null) {
     const prior = byKey.get(owner, key) as Row | undefined;
     if (!prior) return;
-    return prior.video_id === video && prior.destination_id === destination && prior.caption === caption
+    return prior.video_id === video && prior.destination_id === destination && prior.caption === caption && (prior.repost_of ?? null) === repostOf
       ? { kind: "accepted" as const, post: publicPost(prior) } : { kind: "key" as const };
   }
 
-  function enqueue(owner: string, video: string, destination: string, caption: string, key: string) {
+  function enqueue(owner: string, video: string, destination: string, caption: string, key: string, repostOf: string | null = null) {
     return transaction(() => {
-      const prior = replay(owner, video, destination, caption, key);
+      const prior = replay(owner, video, destination, caption, key, repostOf);
       if (prior) return prior;
       const target = getConnection(owner);
       const now = Date.now();
       if (!target || target.destination_id !== destination || target.expires_at_ms <= now) return { kind: "connection" as const };
-      if (existing.get(video, destination)) return { kind: "exists" as const };
+      if (existing.get(video, destination) || (latestPublished(owner, video, destination) ?? null) !== repostOf) return { kind: "exists" as const };
       const id = randomUUID();
-      addPost.run(id, owner, video, destination, target.username, caption, key, now, now + 20 * 60_000, now);
+      addPost.run(id, owner, video, destination, target.username, caption, key, now, now + 20 * 60_000, now, repostOf);
       return { kind: "accepted" as const, post: publicPost(byId.get(id) as Row) };
     });
   }
@@ -158,6 +175,8 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
     disconnect: (owner: string) => transaction(() => { invalidateState.run(owner); removeConnection.run(owner); }),
     oauthReturn: (token: string) => state.get(stateHash(token), Date.now()) as OAuthState | undefined,
     consumeOAuth: (token: string, owner: string, origin: string) => consume.get(stateHash(token), owner, origin, Date.now()) as OAuthState | undefined,
+    latestPublished,
+    removeHistory: (id: string, owner: string, video: string) => Boolean(remove.run(id, owner, video).changes),
     posts: (owner: string, video: string) => (history.all(owner, video) as Row[]).map(publicPost),
     getPost: (id: string) => byId.get(id) as Row | undefined,
     commitPublication: (row: Row, tokenCipher: string) => {

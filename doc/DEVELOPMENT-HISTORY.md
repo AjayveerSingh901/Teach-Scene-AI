@@ -915,3 +915,8 @@ The shared composition uses an SVG outline above the clipped artwork. At 24 seco
 ## 14 December 2026 - Hosted browser encoding
 
 Enabled the hosted Atlas and S3 path in code. Added sequential 2 MiB requests, final SHA-256 validation, MP4 probing and S3 version checks. Local Chrome with prepared speech and simulated worker exported a 13,605,893-byte 66.54-second 1080 x 1920 H.264/AAC eclipse in seven requests. Tested rollback, interrupted transfer restart, invalid offset, bad checksum and duplicate rejection. No live S3, Vercel, Render or deployment verification. Next verify private S3 with the scoped identity.
+
+## 14 December 2026 - Share history and reposts (local)
+
+Updated app/instagram-panel.tsx, post-composer.tsx, instagram-types.ts, instagram-routes.ts, instagram-store.ts, projects.ts and atlas-instagram.ts. Removed automatic heading focus. Reposts use the selected export and editable draft with explicit review. Completed and failed entries can be hidden from history. The underlying records remain for retry protection. No Instagram deletion or scheduling.
+Typecheck, build, 50 tests including prototype/instagram-history.test.mjs (isolated SQLite), and whitespace checks passed. Next verify the Share UI and Atlas with test data before deployment. No browser, live Atlas or Instagram publication test in this change.

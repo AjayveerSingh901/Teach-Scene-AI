@@ -27,7 +27,7 @@ Local SQLite passed the desktop Chrome flow. Local Atlas produced a playable bro
 
 ## Publishing
 
-After public export works, verify Instagram connection, callback, reconnection, draft recovery and a controlled Reel on an authorized account. Confirm the selected MP4 and caption with the owner before publishing. Then design scheduling, time zones, rescheduling, cancellation and restart-safe duplicate prevention.
+After public export works, verify Instagram connection, callback, reconnection, draft recovery and a controlled Reel on an authorized account. Confirm the selected MP4 and caption with the owner before publishing. In V2, design scheduling, time zones, rescheduling, cancellation and restart-safe duplicate prevention.
 
 ## V2 hybrid rendering
 

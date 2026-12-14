@@ -12,5 +12,6 @@ export type InstagramPost = {
 export type InstagramSharing = {
   configured: boolean;
   connection: InstagramConnection | null;
+  latestPublishedId: string | null;
   posts: InstagramPost[];
 };

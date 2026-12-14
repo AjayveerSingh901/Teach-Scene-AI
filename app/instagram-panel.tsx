@@ -13,12 +13,12 @@ const accountMessage: Record<string, string> = {
 };
 const postTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeConnect }: {
-  videoUrl: string; caption: string; ready: boolean; returnStatus: string | null; beforeConnect: () => void;
+export function InstagramPanel({ videoUrl, caption, ready, returnStatus, editCaption, beforeConnect }: {
+  videoUrl: string; caption: string; ready: boolean; returnStatus: string | null; editCaption: () => void; beforeConnect: () => void;
 }) {
   const url = videoUrl + "/instagram";
   const [sharing, setSharing] = useState<InstagramSharing | null>(null);
-  const [review, setReview] = useState<{ target: InstagramConnection; caption: string } | null>(null);
+  const [review, setReview] = useState<{ target: InstagramConnection; caption: string; repostOf: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState("");
@@ -27,7 +27,26 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
   const intendedPost = useRef<{ key: string; body: string } | null>(null);
   const connection = sharing?.connection;
   const posts = sharing?.posts ?? [];
-  const duplicate = posts.some(post => post.destinationId === connection?.id && post.status !== "failed");
+  const [editingRepost, setEditingRepost] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const latest = sharing?.latestPublishedId ?? null;
+  const pending = posts.some(post => post.destinationId === connection?.id && post.status !== "failed" && post.status !== "published");
+  const needsEdit = latest && editingRepost !== latest;
+  const changed = review && (review.target.id !== connection?.id || connection?.reconnect ||
+    review.caption !== caption || review.repostOf !== latest || pending);
+  function startRepost() {
+    setReview(null);
+    setEditingRepost(latest);
+    editCaption();
+  }
+  function removeHistory(post: InstagramPost) {
+    if (!window.confirm(`Remove the entry for @${post.destination} from TeachScene AI history? Your Instagram Reel and exported video will stay unchanged.`)) return;
+    void act("remove-history", async () => {
+      await readApi<object>(url + "/remove-history", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postId: post.id }), signal: AbortSignal.timeout(8000) });
+      setNotice("Removed from sharing history.");
+    });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -53,6 +72,7 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
     if (busyNow.current) return;
     busyNow.current = true;
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       if (operation) await operation();
@@ -75,8 +95,8 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
   }
 
   function publish() {
-    if (!review || !ready || review.caption !== caption || review.target.id !== connection?.id || connection.reconnect) return;
-    const body = JSON.stringify({ destinationId: review.target.id, caption: review.caption });
+    if (!review || !ready || changed) return;
+    const body = JSON.stringify({ destinationId: review.target.id, caption: review.caption, repostOf: review.repostOf });
     if (intendedPost.current?.body !== body) intendedPost.current = { key: crypto.randomUUID(), body };
     const key = intendedPost.current.key;
     return act("publish", async () => {
@@ -84,6 +104,7 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
         "Idempotency-Key": key, "Content-Type": "application/json",
       }, body, signal: AbortSignal.timeout(12_000) });
       intendedPost.current = null;
+      setEditingRepost(null);
       setReview(null);
     });
   }
@@ -98,6 +119,7 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
       <p role="alert" className="notice">{loadError}</p>
       <button type="button" className="button" onClick={() => setReload(value => value + 1)}>Reload sharing status</button>
     </>}
+    {notice && <p role="status" className="context">{notice}</p>}
     {error && <p role="alert" className="notice">{error}</p>}
     {sharing && (!sharing.configured || !connection || connection.reconnect) && <div className="share-destination">
       <p className="description" id="instagram-connect-description">{sharing.configured
@@ -110,10 +132,13 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
     </div>}
     {sharing?.configured && connection && !connection.reconnect && <div className="share-destination">
       <strong>@{connection.username}</strong>
-      <p className="description">Publish the selected MP4 as a Reel with the caption above.</p>
+      <p className="description">{pending ? "A post is in progress. Check sharing history below." : latest
+        ? "This video was published before. You can edit the caption above and publish a new Reel."
+        : "Publish the selected MP4 as a Reel with the caption above."}</p>
       <div className="form-actions">
-        <button type="button" className="button primary" disabled={!ready || busy || duplicate || Boolean(review)}
-          onClick={() => setReview({ target: connection, caption })}>Review post</button>
+        <button type="button" className="button primary" disabled={!ready || busy || pending || Boolean(review)}
+          onClick={() => needsEdit ? startRepost() : setReview({ target: connection, caption, repostOf: latest })}>
+          {needsEdit ? "Repost Reel" : "Review post"}</button>
         <button type="button" className="button" disabled={busy || !ready} onClick={() => void connect()}>Change connection</button>
         <button type="button" className="button" disabled={busy} onClick={() => {
           if (window.confirm(`Disconnect @${connection.username} from TeachScene AI?`)) void act("disconnect");
@@ -121,34 +146,45 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, beforeC
       </div>
     </div>}
     {review && <section className="share-suggestion" aria-labelledby="reel-review-heading">
-      <h4 id="reel-review-heading">Confirm Reel</h4>
+      <h4 id="reel-review-heading">{review.repostOf ? "Review repost" : "Confirm Reel"}</h4>
       <dl className="instagram-review">
         <div><dt>Destination</dt><dd>@{review.target.username}</dd></div>
         <div><dt>Video</dt><dd>Selected verified MP4 shown in the preview</dd></div>
         <div><dt>Caption</dt><dd className="share-text">{review.caption || "No post caption"}</dd></div>
       </dl>
       <p className="description">This Reel will be submitted now with an AI-generated content disclosure.</p>
-      {(review.target.id !== connection?.id || connection.reconnect || review.caption !== caption) && <p className="notice" role="status">The caption or destination changed. Cancel and review it again.</p>}
+      {changed && <p className="notice" role="status">The caption, destination or sharing status changed. Cancel and review it again.</p>}
       <div className="form-actions">
-        <button type="button" className="button primary" disabled={busy || !ready || review.target.id !== connection?.id || connection.reconnect || review.caption !== caption}
-          onClick={() => void publish()}>Publish Reel</button>
+        <button type="button" className="button primary" disabled={busy || !ready || Boolean(changed)}
+          onClick={() => void publish()}>{review.repostOf ? "Publish again" : "Publish Reel"}</button>
+        <button type="button" className="button" disabled={busy} onClick={() => { setReview(null); editCaption(); }}>Edit caption</button>
         <button type="button" className="button" disabled={busy} onClick={() => setReview(null)}>Cancel</button>
       </div>
     </section>}
     {sharing && <section className="instagram-history" aria-labelledby="instagram-history-heading">
       <h4 id="instagram-history-heading">Sharing history</h4>
-      {!posts.length && <p className="context">No posts for this export yet.</p>}
+      {!posts.length && <p className="context">No visible posts for this export.</p>}
       <ul>{posts.map(post => <li key={post.id}>
         <div className="video-canvas-heading"><strong>@{post.destination}</strong><span className="badge">{instagramStatusText[post.status]}</span></div>
         <time className="context" dateTime={post.createdAt}>{postTime.format(new Date(post.createdAt))}</time>
         {post.message && <p className="description">{post.message}</p>}
         {post.caption && <details><summary>View submitted caption</summary><p className="share-text">{post.caption}</p></details>}
-        {post.permalink && <a className="button" href={post.permalink} target="_blank" rel="noreferrer">View Reel</a>}
-        {post.status === "checking" && sharing?.configured && <button type="button" className="button" disabled={busy}
-          onClick={() => void act("check", async () => {
-            await readApi<object>(url + "/check", { method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ postId: post.id }), signal: AbortSignal.timeout(8000) });
-          })}>Refresh status</button>}
+        <div className="form-actions">
+          {post.permalink && <a className="button" href={post.permalink} target="_blank" rel="noreferrer">View Reel</a>}
+          {post.permalink && <button className="button" type="button" onClick={async () => {
+            try { await navigator.clipboard.writeText(post.permalink!); setNotice("Reel link copied."); }
+            catch { setNotice("Could not copy the link. Open the Reel to copy its URL."); }
+          }}>Copy link</button>}
+          {post.id === latest && needsEdit && sharing.configured && connection && !connection.reconnect &&
+            <button type="button" className="button" disabled={busy || pending || !ready || Boolean(review)} onClick={startRepost}>Repost Reel</button>}
+          {(post.status === "published" || post.status === "failed") &&
+            <button type="button" className="button" disabled={busy} onClick={() => removeHistory(post)}>Remove from history</button>}
+          {post.status === "checking" && sharing?.configured && <button type="button" className="button" disabled={busy}
+            onClick={() => void act("check", async () => {
+              await readApi<object>(url + "/check", { method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ postId: post.id }), signal: AbortSignal.timeout(8000) });
+            })}>Refresh status</button>}
+        </div>
       </li>)}</ul>
     </section>}
   </section>;

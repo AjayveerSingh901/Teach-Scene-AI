@@ -15,7 +15,7 @@ import { videoVerifier } from "./verified-media.js";
 export const instagramLocalReturn = "/instagram/return";
 export const instagramFinish = "/api/v1/instagram/finish";
 const statePattern = /^[a-f0-9]{64}$/;
-const videoRoute = /^\/api\/v1\/videos\/([^/]+)\/instagram(?:\/(connect|disconnect|publish|check))?$/;
+const videoRoute = /^\/api\/v1\/videos\/([^/]+)\/instagram(?:\/(connect|disconnect|publish|check|remove-history))?$/;
 export const isInstagramRoute = (path: string) => path === instagramCallback || path === instagramLocalReturn ||
   path === instagramFinish || path.startsWith(instagramMedia) || videoRoute.test(path);
 
@@ -160,8 +160,16 @@ export function instagramApi(workspace: ReturnType<typeof openProjects> | Awaite
         const body: InstagramSharing = { configured: Boolean(provider), connection: connection ? {
           id: connection.destination_id, username: connection.username,
           reconnect: connection.expires_at_ms <= Date.now() || Boolean(provider && !provider.acceptsConnection(connection.token_cipher)),
-        } : null, posts: await store.posts(owner, id) };
+        } : null, posts: await store.posts(owner, id),
+          latestPublishedId: connection ? await store.latestPublished(owner, id, connection.destination_id) ?? null : null };
         return send(200, body);
+      }
+      if (action === "remove-history") {
+        const data = await readJson(request);
+        if (!isRecord(data) || typeof data.postId !== "string" || !await store.removeHistory(data.postId, owner, id)) {
+          return reject(409, "HISTORY_UNAVAILABLE", "Only completed or failed posts can be removed from history.");
+        }
+        return send(200, {});
       }
       if (!provider) {
         request.resume();
@@ -194,7 +202,11 @@ export function instagramApi(workspace: ReturnType<typeof openProjects> | Awaite
         return reject(422, "INVALID_INSTAGRAM_REQUEST", "Review the destination and enter a caption of up to 2,200 characters.");
       }
 
-      const prior = await store.replay(owner, id, data.destinationId, data.caption, key);
+      const repostOf = data.repostOf ?? null;
+      if (repostOf !== null && (typeof repostOf !== "string" || !projectIdPattern.test(repostOf))) {
+        return reject(422, "INVALID_REPOST", "Review the latest post before publishing again.");
+      }
+      const prior = await store.replay(owner, id, data.destinationId, data.caption, key, repostOf);
       if (prior?.kind === "key") return reject(409, "IDEMPOTENCY_KEY_REUSED", "Review the current post before confirming.");
       if (prior) return send(202, prior.post);
       try {
@@ -210,10 +222,10 @@ export function instagramApi(workspace: ReturnType<typeof openProjects> | Awaite
       if (await workspace.accounts.userId(request.headers.cookie) !== owner || !await workspace.owns(entry.video.projectId, owner)) {
         return reject(404, "VERSION_NOT_FOUND", "This video version could not be found.");
       }
-      const result = await store.enqueue(owner, id, data.destinationId, data.caption, key);
+      const result = await store.enqueue(owner, id, data.destinationId, data.caption, key, repostOf);
       if (result.kind === "key") return reject(409, "IDEMPOTENCY_KEY_REUSED", "Review the current post before confirming.");
       if (result.kind === "connection") return reject(409, "INSTAGRAM_CONNECTION_CHANGED", "Connect the Instagram account you want to publish to, then review the post again.");
-      if (result.kind === "exists") return reject(409, "INSTAGRAM_POST_EXISTS", "This video version already has an Instagram post for this account. Check its status below.");
+      if (result.kind === "exists") return reject(409, "INSTAGRAM_POST_EXISTS", "Sharing status changed. Check the latest post and review again.");
       return send(202, result.post);
     } catch (error) {
       if (response.destroyed) return;
