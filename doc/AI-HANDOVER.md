@@ -1,0 +1,40 @@
+# TeachScene AI handover
+
+Reviewed 15 December 2026 against [909438f](https://github.com/AjayveerSingh901/Teach-Scene-AI/commit/909438f242050963a9a73f2276b99a91889b0ab7). For the latest evidence and next action, read [project status](PROJECT-STATUS.md).
+
+## Start a session
+
+1. Read [AGENTS.md](../AGENTS.md), the current user request and [status](PROJECT-STATUS.md). Check the branch, recent commits and pending edits. This handover describes a baseline. Later commits may supersede it.
+2. Read [decisions](ARCHITECTURE-DECISIONS.md) and [roadmap](ROADMAP.md). Check the relevant code and tests before proposing work. Use [history](DEVELOPMENT-HISTORY.md) for dated evidence.
+3. If the owner asks to discuss, explain your findings and wait before changing files. If asked to implement, stay within the requested scope. Report any conflicting information.
+
+## Product and creator journey
+
+TeachScene AI lets registered creators make private educational explainers on the public website without depending on the owner's laptop. The goal is to show how something works through synchronized motion. For a braking lesson, the cars should move and stop at different positions. A list of labels alone misses the point.
+
+| Step | What the creator does | What must survive |
+| --- | --- | --- |
+| My Videos | Sign up or sign in, create an explainer or reopen a project | Account ownership and previous exports |
+| Idea | Enter a title and optional explanation. Optionally use Help me plan, dictate a question, or reuse a format. Create storyboard saves the draft and starts Gemini. | Current input, including a cleared explanation. Reuse teaching beats while keeping this project's subject. |
+| Storyboard | Review automatic narration, scene visuals and motion. Request a scoped or whole revision. Choose a narrator and approve. | The exact approved version, even if a newer revision exists |
+| Video | Keep the tab open for Kokoro speech, illustrated MP4 encoding and upload. Preview, download, cancel, retry, change voice or revise and reapprove. | Prior verified MP4s remain available. A successful re-render should select the new version. |
+| Share | Draft or generate a post caption, review the selected video and Instagram account, then explicitly confirm publication. | Automatic on-screen captions stay separate. Reposting requires fresh confirmation. Removing history leaves Instagram untouched. |
+
+## Where to investigate
+
+- **Setup and deployment** — [README](../README.md), [system design](SYSTEM-DESIGN.md), [server](../app/server.ts). SQLite and Atlas have different execution paths. Test the affected one.
+- **Missing chat or formats** — [Idea tools](../app/idea-tools.tsx), [dictation](../app/planning-composer.tsx), [Atlas workspace](../app/atlas-workspace.ts), [planning worker](../app/atlas-planning.ts), [format rules](../app/teaching-format.ts). Check the deployed revision before rebuilding a feature.
+- **Wrong graphics** — [generator](../app/storyboard-generator.ts), [coin ledger](../app/coin-ledger.ts), [render input](../app/storyboard-render.ts), [composition](../prototype/custom-video.jsx). The prototype directory contains production code. Inspect the exported motion and audio.
+- **Stalled export** — [progress](../app/render-progress.tsx), [browser speech](../app/browser-speech.ts), [browser export](../app/browser-export.ts), [Atlas queue](../app/atlas-renders.ts), [verification](../prototype/media.mjs). Identify the job, attempt and stage before diagnosing a failure.
+- **Wrong MP4 or post** — [video selection](../app/video-preview.tsx), [delivery](../app/video-routes.ts), [composer](../app/post-composer.tsx), [Instagram worker](../app/instagram-worker.ts). Trace the selected video ID, checksum and stored S3 version.
+- **Contracts** — [API](API-DESIGN.md), [database](DATABASE-DESIGN.md). Older design sections document original intent. Current handlers and tests establish implemented behavior.
+
+## Owner's working preferences
+
+Discuss new features first. Preserve approved [Stitch designs](https://stitch.withgoogle.com/projects/2018989880669039532) and existing test videos. Build locally, run targeted checks and the full suite, review the result, then update status and history. When manual testing is requested, give one concrete step at a time. Obtain explicit authorization for GitHub pushes and public posts. A push to main can trigger deployment.
+
+Keep secrets in ignored environment files or hosting settings. Never share credentials, private media, signed URLs, cookies or customer data with another model. Give it repository access or sanitized copies of the relevant files. Do not assume it can see earlier chats or provider dashboards.
+
+## Prompt for a new AI session
+
+> Read AGENTS.md, doc/AI-HANDOVER.md and doc/PROJECT-STATUS.md. Check the current branch, recent commits, decisions and roadmap. Summarize the creator workflow, what has passed locally, what has been confirmed publicly and the single next task. Flag conflicts with the code. Discuss your findings with me before making changes.

@@ -1,12 +1,12 @@
 # TeachScene AI
 
-TeachScene AI turns a topic into a narrated vertical explainer with synchronized motion graphics and captions. See the [development instructions](AGENTS.md). The standalone circuit proof is separate from the public Studio.
+TeachScene AI turns a topic into a narrated vertical explainer with synchronized motion graphics and captions. Start with the [AI handover](doc/AI-HANDOVER.md), [current status](doc/PROJECT-STATUS.md), [roadmap](doc/ROADMAP.md) and [development instructions](AGENTS.md). The standalone circuit proof is separate from the public Studio.
 
 ## Hosted creator workflow
 
 Sign in and open My Videos. In Idea, enter a topic, optionally plan or reuse a format, then create a storyboard. Review the scenes, request revisions if needed and approve one version with a narrator. Keep the browser open during narration, illustrated video encoding and upload. After verification, preview the selected version and continue to Share. Review the account, MP4 and post caption before confirming an Instagram Reel.
 
-Check the deployed commit separately from GitHub main.
+See [current architecture](doc/SYSTEM-DESIGN.md), [API routes](doc/API-DESIGN.md) and [Atlas collections](doc/DATABASE-DESIGN.md). Check the deployed commit separately from GitHub main.
 
 ## Run the local studio
 
