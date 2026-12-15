@@ -3,13 +3,4 @@ artifacts/
 .env
 .env.local
 dist/
-/doc/*
-!/doc/PROJECT-STATUS.md
-!/doc/API-DESIGN.md
-!/doc/DATABASE-DESIGN.md
-!/doc/PIPELINE-OUTLINE.md
-!/doc/PRD.md
-!/doc/SYSTEM-DESIGN.md
-!/doc/DEVELOPMENT-HISTORY.md
-!/doc/ROADMAP.md
-!/doc/ARCHITECTURE-DECISIONS.md
+/doc/

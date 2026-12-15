@@ -1,6 +1,12 @@
 # TeachScene AI
 
-TeachScene AI turns a topic into a narrated vertical explainer with synchronized motion graphics and captions. Start with the [current status](doc/PROJECT-STATUS.md), [roadmap](doc/ROADMAP.md) and [development instructions](AGENTS.md). The standalone circuit proof is separate from the public Studio.
+TeachScene AI turns a topic into a narrated vertical explainer with synchronized motion graphics and captions. See the [development instructions](AGENTS.md). The standalone circuit proof is separate from the public Studio.
+
+## Hosted creator workflow
+
+Sign in and open My Videos. In Idea, enter a topic, optionally plan or reuse a format, then create a storyboard. Review the scenes, request revisions if needed and approve one version with a narrator. Keep the browser open during narration, illustrated video encoding and upload. After verification, preview the selected version and continue to Share. Review the account, MP4 and post caption before confirming an Instagram Reel.
+
+Check the deployed commit separately from GitHub main.
 
 ## Run the local studio
 
@@ -44,7 +50,7 @@ New storyboards and revisions use Gemini. Set `GEMINI_API_KEY` in the ignored `.
 
 ### Preview and export
 
-Choose one narrator and approve a storyboard. Open **Video** to select, preview and download a verified MP4. Open **Share** to prepare a post for that version. See the [production blocker](doc/PROJECT-STATUS.md) before testing hosted export.
+Choose one narrator and approve a storyboard. Open **Video** to select, preview and download a verified MP4. Open **Share** to prepare a post for that version. See [hosted browser export](#hosted-browser-export) for deployment requirements.
 
 ### Run the Atlas Studio
 
@@ -59,6 +65,8 @@ npm run dev
 ```
 
 Open `http://127.0.0.1:3001` in a separate browser profile if you keep the SQLite Studio open. Cookies are shared across ports on the same hostname. In Atlas mode, **Help me plan** keeps conversation history for each project. Dictation uses browser speech recognition and requires microphone permission. **Use a format** reuses the teaching beats from one of your exported videos while keeping your current topic. **Create storyboard** saves the topic and queues Gemini generation in one action. After reviewing the narration and visuals, request a revision for the whole storyboard or one scene. Reopen the project from **My Videos** to resume pending work or review saved versions. Approve the storyboard and choose a narrator to render a video. Open **Video** for playback and download, then open **Share** to draft a caption or connect Instagram. Atlas can use a dedicated local media directory or a private S3 bucket configured with TEACHSCENE_S3_BUCKET and AWS region and credentials. The hosted render environment needs Chromium, FFmpeg and FFprobe. Atlas narration runs in the browser. Stop the preview and clear the two overrides with `Remove-Item Env:TEACHSCENE_STORAGE, Env:TEACHSCENE_PORT` before starting the default SQLite Studio from the same shell.
+
+For an isolated Idea panel check, install Chrome and make sure mongod is on PATH. Run `node scripts/check-atlas-ideas.mjs --chrome`. It starts a temporary local replica set and exercises the panel with simulated Gemini and dictation.
 
 ### Configure Studio narration voices
 
@@ -102,13 +110,11 @@ Forward only `/integrations/instagram/callback` and `/integrations/instagram/med
 
 In **Video & Share**, choose a ready version and select **Share video → Connect Instagram → Review Reel → Publish Reel**. Confirm the test Reel and its AI disclosure in Instagram. Keep TeachScene AI and the HTTPS relay available until the upload finishes. For manual posting, the composer still offers **Download MP4** and **Copy caption**.
 
-The [project status](doc/PROJECT-STATUS.md) records feature progress and verification.
-
 ## Hosted browser export
 
 The server enables browser encoding for illustrated videos when TEACHSCENE_PUBLIC_ORIGIN is an HTTPS origin, TEACHSCENE_STORAGE is atlas and TEACHSCENE_S3_BUCKET is configured. Set TEACHSCENE_BROWSER_EXPORT=false and restart to roll back. Local use still requires explicit opt-in.
 
-Use a single Studio instance. A worker holds the approved timeline and audio for up to 30 minutes. Chrome needs H.264 and AAC encoding support. Keep the tab open through upload. Refresh restarts unfinished encoding. A deploy or worker restart can require a retry. Each authenticated upload request carries at most 2 MiB and the full file is capped at 128 MiB. Studio checks the file hash, media profile and S3 version before publication. The checksum cannot prove that user-supplied frames match the storyboard.
+Use a single Studio instance. Atlas keeps the approved timeline and audio in a temporary upload session for up to 30 minutes while the worker serves other projects. Chrome needs H.264 and AAC encoding support. Keep the tab open through upload. Refresh restarts unfinished encoding. Once encoding is complete, the same browser can resume acknowledged chunks if the cached MP4 and upload session are still available. A deploy or worker restart can require a retry. Each authenticated upload request carries at most 2 MiB and the full file is capped at 128 MiB. Studio checks the file hash, media profile and S3 version before publication. The checksum cannot prove that user-supplied frames match the storyboard.
 
 After browser:prepare and the app build, run node scripts/browser-export/hosted-check.mjs for an isolated Chrome test. It uses a local test server and simulated worker. Verify HTTPS proxy forwarding, live model loading and private S3 delivery separately. Confirm Remotion license eligibility before release.
 
@@ -167,5 +173,3 @@ npm run prototype -- --live
 ```
 
 Live mode sends the sample topic and revision to Gemini and the approved narration to Azure Speech. Allow for provider quota usage. To use ElevenLabs instead, set TEACHSCENE_SPEECH_PROVIDER=elevenlabs and configure ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID for a voice accessible through that account's API.
-
-[Pipeline outline](doc/PIPELINE-OUTLINE.md) · [V1 product requirements](doc/PRD.md) · [V1 system design](doc/SYSTEM-DESIGN.md)
