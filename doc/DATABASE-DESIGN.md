@@ -2,6 +2,10 @@
 
 ## Current Atlas data model
 
+Deletion checks for queued and running planning turns in the same transaction that marks the project deleted. Atlas serializes concurrent planning submissions through the project head. SQLite checks the render, storyboard and planning queues using the same project ID for all three queries.
+
+Compound-interest storyboard scenes can store `visual.parameters.transactions`. Each entry has `startingBalance`, `operation`, `amount` and `resultingBalance`. Operations are `set`, `add`, `subtract` and `hold`. These fields live inside the saved storyboard. No separate table or data migration is required.
+
 The [workspace](../app/atlas-workspace.ts) creates collections and indexes through the MongoDB driver. Use a transaction-capable replica set. SQLite remains a separate local backend. Changing the storage setting does not copy data.
 
 | Collections | Relationship and invariant |

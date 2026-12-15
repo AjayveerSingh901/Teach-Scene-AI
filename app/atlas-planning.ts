@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Collection, Db, MongoClient } from "mongodb";
+import type { ClientSession, Collection, Db, MongoClient } from "mongodb";
 import type { AtlasDraft, AtlasProjectHead } from "./atlas-workspace.js";
 import type { PlanningIdea, PlanningJob, PlanningThread } from "./planning-types.js";
 import { plan } from "./planning-store.js";
@@ -21,6 +21,11 @@ export function atlasPlanning(client: MongoClient, db: Db, projects: Collection<
 
   async function get(id: string) {
     return (await turns.findOne({ _id: id }))?.job;
+  }
+
+  async function activeForProject(projectId: string, session: ClientSession) {
+    return Boolean(await turns.findOne({ projectId, "job.status": { $in: ["queued", "running"] } },
+      { session, projection: { _id: 1 } }));
   }
 
   async function thread(projectId: string): Promise<PlanningThread> {
@@ -73,7 +78,7 @@ export function atlasPlanning(client: MongoClient, db: Db, projects: Collection<
     const revision = job.input.sourceDraftRevision;
     try {
       const draft = await drafts.findOne({ projectId, revision });
-      if (!draft || !await projects.findOne({ _id: projectId, deletedAtMs: null })) throw new Error("Missing project.");
+      if (!draft) throw new Error("Missing planning draft.");
       const current = idea ?? (topic !== undefined ? { title: "", explanation: "" } : draft);
       const currentIdea = current.explanation !== undefined
         ? { title: current.title, input_kind: "topic", input_text: topic ?? current.title, notes: current.explanation }
@@ -83,6 +88,7 @@ export function atlasPlanning(client: MongoClient, db: Db, projects: Collection<
       const conversation = history.reverse().map(({ message, job }) => ({
         question: message, answer: job.result!.assistantMessage.text, sourceDraftRevision: job.input.sourceDraftRevision,
       }));
+      if (!await projects.findOne({ _id: projectId, deletedAtMs: null }, { projection: { _id: 1 } })) throw new Error("Missing project.");
       const assistantMessage = await plan(turn.model, revision, turn.message, currentIdea, draft.format?.beats ?? [],
         conversation, AbortSignal.any([signal, AbortSignal.timeout(105000)]));
       job.status = "succeeded";
@@ -111,5 +117,5 @@ export function atlasPlanning(client: MongoClient, db: Db, projects: Collection<
       await active;
     };
   }
-  return { initialize, get, enqueue, thread, start };
+  return { initialize, get, activeForProject, enqueue, thread, start };
 }

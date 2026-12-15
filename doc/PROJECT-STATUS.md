@@ -8,10 +8,12 @@ Reviewed 15 December 2026. Start with the [AI handover](AI-HANDOVER.md) for the 
 
 ## Release evidence
 
+**Local verification, 15 December 2026.** All 64 tests, typechecking and both builds passed. Coin and bridge narration share number parsing. Explicit balances and late opening deposits determine coin drawings. Large balances use account diagrams. SQLite and Atlas block deletion during planning. See [history](DEVELOPMENT-HISTORY.md) for the local MP4 and database checks.
+
 | Evidence | What is known |
 | --- | --- |
-| GitHub | The push to main was verified at [909438f](https://github.com/AjayveerSingh901/Teach-Scene-AI/commit/909438f242050963a9a73f2276b99a91889b0ab7) on 14 December. The local checkout matched it at the start of this documentation review. |
-| Local checks at that revision | Typecheck, production build, whitespace checks and 63 tests passed. Chrome exercised the Idea panel against a local MongoDB replica set with simulated Gemini and speech recognition. The queue checks included real MP4 verification and simulated storage. |
+| GitHub baseline | Local and remote main both pointed to [ebdce16](https://github.com/AjayveerSingh901/Teach-Scene-AI/commit/ebdce162e9cb396a11cc533388c4184c2ea32a99) before the coin and planning update. Verify the current remote and served revisions independently. |
+| Earlier local checks | Chrome exercised the Idea panel against a local MongoDB replica set with simulated Gemini and speech recognition. The queue checks included real MP4 verification and simulated storage. |
 | Public evidence from the owner | The owner reported a completed public video after earlier server failures. A Share screenshot showed a connected account and published Reel. These observations predate the latest push. |
 | Still unconfirmed | Deployment of the latest revision, live planning and microphone behavior, private S3 delivery across refreshes and account boundaries, and live repost recovery. No public services were checked during this documentation review. |
 

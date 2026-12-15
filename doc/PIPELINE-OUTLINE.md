@@ -1,6 +1,7 @@
 # TeachScene AI Pipeline Outline
 
 > This document covers the original circuit proof. See [current Studio architecture](SYSTEM-DESIGN.md) for browser narration, encoding and hosted delivery.
+> The circuit fixture does not exercise [compound-interest calculations](SYSTEM-DESIGN.md#numerical-examples). Run the [lesson regressions](../prototype/lesson-motion.test.mjs) for those checks.
 
 The first slice produces a 60–120 second circuit explainer and a revised version locally. The finished MP4 is 1080 × 1920 at 30 fps, with H.264 video, AAC audio and open captions. The proof starts from an approved storyboard and exercises the generation contracts behind the three-step studio.
 

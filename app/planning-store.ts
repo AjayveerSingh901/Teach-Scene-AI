@@ -138,7 +138,7 @@ export function planningStore(db: DatabaseSync, transaction: <T>(operation: () =
       try {
         const row = byId.get(id)!;
         const saved = draft.get(row.project_id, row.source_draft_revision);
-        if (!saved) throw new Error("Missing planning draft.");
+        if (!saved || !project.get(row.project_id)) throw new Error("Missing planning project or draft.");
         const { format_json, explanation, ...savedIdea } = saved;
         const enteredIdea = typeof row.idea_json === "string" ? JSON.parse(row.idea_json) as PlanningIdea : null;
         const currentIdea = enteredIdea

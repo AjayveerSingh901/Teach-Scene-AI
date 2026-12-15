@@ -10,6 +10,10 @@ See [current architecture](doc/SYSTEM-DESIGN.md), [API routes](doc/API-DESIGN.md
 
 ## Run the local studio
 
+While **Help me plan** is queued or running, wait for it to finish before deleting the project. This applies to SQLite and Atlas.
+
+For a compound-interest example, try “Start with twenty five coins. Deposit five coins.” Review the opening balance of 25 and the new balance of 30. Studio uses an account diagram for zero or more than 14 coins. Check amounts and narration before approval, especially for unfamiliar wording.
+
 Use Node.js 22.13 or later. Install dependencies, build the app, and start the local server.
 
 ```powershell

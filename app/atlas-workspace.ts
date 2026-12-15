@@ -305,7 +305,7 @@ export async function openAtlasWorkspace() {
       const project = await projects.findOne({ _id: id, ownerId }, { session });
       if (!project) return "not_found" as const;
       if (project.deletedAtMs !== null) return "deleted" as const;
-      if (project.activeStoryboardJobs || project.activeRenderId) return "busy" as const;
+      if (project.activeStoryboardJobs || project.activeRenderId || await planning.activeForProject(id, session)) return "busy" as const;
       await projects.updateOne(owned(id, ownerId), { $set: { deletedAtMs: Date.now() } }, { session });
       return "deleted" as const;
     }));

@@ -170,9 +170,46 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   }))}});
   const depositPatch=count=>({...deposit,shot:'custom',illustration:stack(count).illustration,
     narration:'Start with '+count+' coins. '+qualitative[0].narration});
-  replies.push([depositPatch(3)],[stack(4),stack(4),stack(5)]);
-  const first=await reviseStoryboard(balance,finance,'Start with three coins',balance.scenes[0].id,'mock',signal);
   const counts=board=>checkStoryboardRender(board).input.scenes.map(part=>part.illustration.objects.length);
+  async function example(lines, drawings) {
+    replies.push(qualitative.map((scene,i)=>({...scene,narration:lines[i]+' '+scene.narration})));
+    if (drawings) replies.push(drawings);
+    return generateStoryboard(finance,'mock',signal);
+  }
+  const stated=await example(['Start with three coins.','Your balance is now six coins.',
+    'Keep this balance.','Watch the account.'],[stack(3),stack(4),stack(4),stack(5)]);
+  assert.deepEqual(counts(stated),[3,6,6,6]);
+  const large=await example(['Start with twenty five coins.','Deposit twenty-five coins.',
+    'Your balance is now one hundred and twenty coins.','Deposit one thousand coins.']);
+  const balances=board=>checkStoryboardRender(board).input.scenes.map(s=>s.labels);
+  assert.deepEqual(balances(large),[25,50,120,1120].map(n=>['Account balance',n+' coins']));
+  assert.ok(large.scenes.every(scene=>scene.visual.type==='diagram' && !scene.visual.parameters.illustration));
+  replies.push([{...qualitative[0],visualType:'diagram',shot:'custom',motion:'Fade in the diagram.',
+    narration:'Start with thirty-five coins. '+qualitative[0].narration}]);
+  const changedLarge=await reviseStoryboard(large,finance,'Start with 35 coins',large.scenes[0].id,'mock',signal);
+  assert.deepEqual(balances(changedLarge).map(labels=>labels[1]),['35 coins','60 coins','120 coins','1120 coins']);
+  assert.deepEqual(stated.scenes[1].visual.parameters.transactions,
+    [{startingBalance:3,operation:'set',amount:6,resultingBalance:6}]);
+  assert.deepEqual(stated.scenes.slice(2).map(s=>s.visual.parameters.transactions[0].operation),['hold','hold']);
+  assert.equal(stated.scenes[1].cues[0].action,'Reveal 6 coins in sequence.');
+  assert.equal(stated.scenes[1].visual.parameters.description,stated.scenes[1].cues[0].action);
+  const outdated=structuredClone(stated);
+  outdated.scenes[1].visual.parameters.illustration=stack(4).illustration;
+  assert.match(checkStoryboardRender(outdated).failure.message,/scene 2.*4 coins.*6/);
+  const reset={...qualitative[1],shot:'custom',illustration:stack(4).illustration,
+    narration:'Your balance is now five coins. '+qualitative[1].narration};
+  replies.push([reset],[stack(4),stack(5)]);
+  const revised=await reviseStoryboard(stated,finance,'Change the balance to five coins',stated.scenes[1].id,'mock',signal);
+  assert.deepEqual(counts(revised),[3,5,5,5]);
+  assert.deepEqual(counts(stated),[3,6,6,6]);
+  const later=await example(['What is saving?','Deposit three coins.','Deposit two coins.',
+    'Your balance is now 7 coins. Remove one coin.'],[drawing,stack(4),stack(4),stack(4)]);
+  assert.equal(later.scenes[0].visual.parameters.transactions,undefined);
+  assert.deepEqual(counts(later).slice(1),[3,5,6]);
+  assert.deepEqual(later.scenes.slice(1).flatMap(s=>s.visual.parameters.transactions.map(t=>t.resultingBalance)),[3,5,7,6]);
+  // The increments in the repeated revision fixture must come from the script.
+  const first=await example(['Start with three coins.','Earn one coin.','Keep the balance.',
+    'Earn one more coin.'],[stack(3),stack(4),stack(4),stack(5)]);
   assert.deepEqual(counts(first),[3,4,4,5]);
   replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
   const second=await reviseStoryboard(JSON.parse(JSON.stringify(first)),finance,'Start with six coins',first.scenes[0].id,'mock',signal);
@@ -188,7 +225,8 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   assert.ok(revisedDeposit.scenes.slice(1).every(s=>s.visual.parameters.balanceDependent));
   replies.push([depositPatch(6)],[stack(7),stack(7),stack(8)]);
   const updatedAccount=await reviseStoryboard(revisedDeposit,finance,'Start with six coins',revisedDeposit.scenes[0].id,'mock',signal);
-  assert.deepEqual(counts(updatedAccount),[6,7,7,8]);
+  // None of these account scenes specifies an increment. Reject invented growth.
+  assert.deepEqual(counts(updatedAccount),[6,6,6,6]);
   for (const [initial, revision, expected] of [
     ['Add one coin.', 'Remove one coin.', [3,2,2,3]],
     ['Earn 1 more.', 'Earn 2 more.', [3,5,5,6]],

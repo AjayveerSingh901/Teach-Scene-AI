@@ -385,7 +385,7 @@ export function openProjects() {
       const project = ownership.get(id, accountId);
       if (!project) return "not_found";
       if (project.deleted_at_ms !== null) return "deleted";
-      if (activeProjectWork.get(id, id)) return "busy";
+      if (activeProjectWork.get(id, id, id)) return "busy";
       markDeleted.run(Date.now(), id);
       return "deleted";
     });

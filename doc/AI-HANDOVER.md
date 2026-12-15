@@ -1,6 +1,8 @@
 # TeachScene AI handover
 
-Reviewed 15 December 2026 against [909438f](https://github.com/AjayveerSingh901/Teach-Scene-AI/commit/909438f242050963a9a73f2276b99a91889b0ab7). For the latest evidence and next action, read [project status](PROJECT-STATUS.md).
+Updated 15 December 2026 for the coin ledger and planning deletion changes. Read [project status](PROJECT-STATUS.md) for the next check. Confirm the revision running on Render separately from GitHub.
+
+For a balance mismatch, trace [spoken amounts](../prototype/spoken-numbers.mjs), [transactions](../app/coin-ledger.ts) and [approval](../app/storyboard-render.ts). For blocked deletion, check planning as well as storyboard and render jobs. Run [the Atlas checks](../scripts/check-atlas-ideas.mjs) with a local MongoDB executable and simulated Gemini. The [SQLite regression](../prototype/planning-deletion.test.mjs) runs in the normal suite.
 
 ## Start a session
 

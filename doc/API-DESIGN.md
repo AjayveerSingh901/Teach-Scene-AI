@@ -55,7 +55,7 @@ The first implementation covers **Idea → Storyboard → Video & Share** throug
 | `GET /template-settings` | Signed-in account. | **200** with defaultFormat including its source title and teaching beats, or null for blank. |
 | `PUT /template-settings` | sourceStoryboardVersionId from the account’s verified export, or null to reset. | **200** with the saved settings. The preference affects future creations that request it. |
 | `GET /projects/{projectId}` | No body. | **200** with the full project. Include recent project jobs and each job's status, including failed jobs that need attention. |
-| `DELETE /projects/{projectId}` | Same-origin request from the project owner. No body. | **204** on deletion or repeat by the owner. **404** for missing or foreign projects. **409 PROJECT_BUSY** while a storyboard or render is queued or running. Deletion hides the project and related resources and retains the local files. |
+| `DELETE /projects/{projectId}` | Same-origin request from the project owner. No body. | **204** on deletion or repeat by the owner. **404** for missing or foreign projects. **409 PROJECT_BUSY** while planning, storyboard generation, revision or rendering is queued or running. Wait for completion before retrying. Deletion hides the project and related resources and retains the local files. |
 | `PATCH /projects/{projectId}/draft` | baseDraftRevision and at least one of title, input, notes or formatSourceStoryboardVersionId. | **200** with the updated project, or **409 DRAFT_REVISION_CONFLICT** with the latest draft revision and project URL. |
 
 **Create a circuit project**

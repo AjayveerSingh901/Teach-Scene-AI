@@ -308,13 +308,14 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     throw new StoryboardError("INVALID_STORYBOARD",
       "Check the coin calculation in scene " + scene + ". Use whole coins and keep the balance at or above zero.", true);
   }
-  const transactions = compound ? ledger(scenes, previousScenes, invalidBalance) : [];
+  const transactions = compound ? ledger(scenes, invalidBalance) : [];
   const priorTransactions = compound ? ledger(previousScenes) : [];
   const amountChange = compound ? scenes.findIndex((scene, i) =>
     previousScenes[i] && (JSON.stringify(transactions[i]) !== JSON.stringify(priorTransactions[i]) ||
       amountSignature(scene) !== amountSignature(previousScenes[i]))) : -1;
   const balanceContext = compound && (quantitative || amountChange >= 0)
     ? scenes.map((scene, index) => ({ title: scene.title, narration: scene.narration, transactions: transactions[index] })) : undefined;
+  const accounts = new Set<number>();
   scenes.forEach((scene, index) => {
     // A bridge mentioned in passing does not override the selected shot.
     // Measurement diagrams have already been resolved above.
@@ -322,6 +323,22 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
         !["illustrated", "diagram", "process"].includes(String(scene.visualType))) return;
     const shot = selectedShot(title, scene.shot);
     const previous = previousScenes[index];
+    const count = transactions[index]?.at(-1)?.resultingBalance;
+    // A stack can contain at most 14 objects. Keep account labels synchronized
+    // on later revisions even when the new balance would fit in a stack.
+    const account = previous?.balanceDependent && previous.visualType === "diagram";
+    if (count !== undefined && (count === 0 || count > 14 || (account && scene.visualType === "diagram"))) {
+      accounts.add(index);
+      const labels = ["Account balance", count + (count === 1 ? " coin" : " coins")];
+      scenes[index] = { ...scene, visualType: "diagram", illustration: undefined, labels,
+        motion: "Fade in the diagram." };
+      if (JSON.stringify(previous?.labels) !== JSON.stringify(labels)) repaired.add(index);
+      return;
+    }
+    if (account && count === undefined && scene.visualType === "diagram") {
+      scenes[index] = { ...scene, visualType: "illustrated", labels: undefined, illustration: undefined };
+      return;
+    }
     const oldDrawing = previous?.illustration;
     // Earlier versions lack the dependency marker. Include their coin drawings.
     const tracked = previous?.balanceDependent || (isIllustration(oldDrawing) &&
@@ -344,7 +361,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
   const illustrationIndices = scenes.flatMap((scene, index) =>
     scene.visualType === "illustrated" ? (isIllustration(scene.illustration) ? [] : [index])
       : newStoryboard && (needsVisualRepair(scene) ||
-          (!bridgeScenes[index] && (scene.visualType === "diagram" || scene.visualType === "process"))) ? [index] : []);
+          (!accounts.has(index) && !bridgeScenes[index] && (scene.visualType === "diagram" || scene.visualType === "process"))) ? [index] : []);
   const staged = new Map<number, NonNullable<ReturnType<typeof stageStaticIllustration>>>();
   let pending = illustrationIndices;
   for (let attempt = 0; pending.length && attempt < 2; attempt++) {
@@ -412,7 +429,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     return labels && (!bridgeScene || labelsMatchBridgeMeasurements(String(scene.narration ?? ""), labels)) ? labels : undefined;
   }
   const safeScenes = scenes.map((scene, index) => {
-    if (scene.bridgeMeasurements !== undefined) return scene;
+    if (scene.bridgeMeasurements !== undefined || accounts.has(index)) return scene;
     const previous = previousScenes[index];
     const changedBridgeVisual = bridgeScenes[index] && previous && (scene.visualType !== previous.visualType ||
       scene.narration !== previous.narration || JSON.stringify(scene.labels) !== JSON.stringify(previous.labels));
@@ -428,20 +445,17 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     const cue = typeof scene.cue === "string" && scene.cue.length <= 120 ? scene.cue : "";
     return { ...scene, visualType: "diagram", motion: "Fade in the diagram.", labels: usefulLabels(scene.labels), cue, mode: undefined };
   });
-  const completed = compound ? ledger(safeScenes, previousScenes, invalidBalance) : [];
   const content = buildContent(title, { scenes: safeScenes });
   if (compound) content.scenes.forEach((scene, index) => {
     const params = scene.visual.parameters;
-    const entries = completed[index];
+    if (accounts.has(index)) params.balanceDependent = true;
+    const entries = transactions[index];
     if (entries.length) {
       params.transactions = entries;
       const count = entries.at(-1)!.resultingBalance;
       const drawing = params.illustration;
       if (drawing && !isSimulation(drawing) && drawing.objects.some(item => item.shape === "coin") &&
           drawing.objects.filter(item => item.shape === "coin").length !== count) {
-        if (count < 1 || count > 14) {
-          throw new StoryboardError("INVALID_STORYBOARD", "Use an account diagram instead of a coin stack for this balance.", true);
-        }
         // Never trust a generated stack that contradicts the approved arithmetic.
         const columns = Math.min(7, count);
         const objects: typeof drawing.objects = Array.from({length: count}, (_, i) => ({
@@ -451,6 +465,8 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
         }));
         if (count === 1) objects.push({shape: "rectangle", color: "gray", x: 50, y: 62, width: 30, height: 3, action: "still"});
         params.illustration = {...drawing, objects};
+        params.description = count === 1 ? "Reveal one coin." : "Reveal " + count + " coins in sequence.";
+        for (const cue of scene.cues) cue.action = params.description;
         repaired.add(index);
       }
     }

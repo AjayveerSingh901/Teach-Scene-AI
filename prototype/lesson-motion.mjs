@@ -1,3 +1,5 @@
+import {amountPattern, amountValue} from './spoken-numbers.mjs';
+
 // Named shots carry the same geometry through preview, approval and export.
 export const lessons = {
   lift: {
@@ -79,8 +81,7 @@ export function ease(t) {
 
 // Match amounts rather than every number in the script. A scene number,
 // a person count or "one important idea" doesn't describe the balance.
-const numberWord = /(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion|dozen|half|quarter)/.source;
-const amount = '(?:\\d[\\d,]*(?:\\.\\d+)?|' + numberWord + '(?:[ -](?:and )?' + numberWord + ')*)';
+const amount = '(?:' + amountPattern + '|dozen|half|quarter)';
 const units = /(?:coins?|dollars?|penn(?:y|ies)|cents?|rupees?|pounds?|euros?|usd|inr|percent(?:age points?)?|per cent)\b/.source;
 const financialQuantity = new RegExp([
   '[$\u20ac\u00a3\u20b9]\\s*' + amount,
@@ -92,31 +93,41 @@ const financialQuantity = new RegExp([
 ].join('|'), 'g');
 
 // Include the operation even when a spoken quantity omits "coins" ("earn 2 more").
+const balanceStatement = /(?:balance|total)\s+(?:(?:is|was|equals|becomes|reaches|stands at|grows to|rises to|falls to|drops to|of)\s+(?:now\s+)?|now\s+(?:is|stands at|equals)\s+)|(?:now\s+)?(?:have|has)\s+(?:now\s+)?/.source;
+const statedBalance = new RegExp('\\b(?:' + balanceStatement + ')(' + amount + '|a)\\s+coins?\\b', 'gi');
 const coinAction = new RegExp('\\b(start(?:s)? with|deposit|add|earn|receive|gain|remove|withdraw|spend|lose|subtract)s?\\s+(' +
   amount + '|a|another)\\s+(?:(?:original|extra|additional|new|gold|silver|more)\\s+)*' +
   '(?:coins?\\b|more\\b(?!\\s+(?:years?|months?|days?|percent|dollars?)\\b))', 'gi');
-const smallNumbers = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty'.split(' ');
 
 function coinCount(value) {
   if (value === 'a' || value === 'another') return 1;
-  if (/^\d+$/.test(value)) return Number(value);
-  return smallNumbers.indexOf(value);
+  if (value === 'dozen') return 12;
+  return amountValue(value);
 }
 
 export function coinOperations(scene, opening = false) {
   const text = String(scene.narration ?? '').toLowerCase();
   const matches = [...text.matchAll(coinAction)];
-  const steps = matches.map( ([, verb, number]) => ({
+  const balances = [...text.matchAll(statedBalance)];
+  const steps = matches.map(({1: verb, 2: number, index}) => ({
+    index,
     operation: /^(remove|withdraw|spend|lose|subtract)/.test(verb) ? 'subtract' :
       verb.startsWith('start') ? 'set' : 'add',
     amount: coinCount(number),
   }));
-  if (opening) {
-    const initial = text.slice(0, matches[0]?.index ?? text.length)
-      .match(new RegExp('\\b(' + amount + ')\\s+(?:(?:original|initial)\\s+)?coins?\\b'));
-    if (initial) steps.unshift({operation: 'set', amount: coinCount(initial[1])});
+  for (const match of balances) {
+    steps.push({index: match.index, operation: 'set', amount: coinCount(match[1])});
   }
-  return steps;
+  steps.sort((a, b) => a.index - b.index);
+  if (opening) {
+    const initial = text.slice(0, steps[0]?.index ?? text.length)
+      .match(new RegExp('\\b(' + amount + ')\\s+(?:(?:original|initial)\\s+)?coins?\\b'));
+    if (initial) steps.unshift({index: initial.index, operation: 'set', amount: coinCount(initial[1])});
+    else if (steps.length && steps[0].index === matches[0]?.index && matches[0][1] === 'deposit') {
+      steps[0].operation = 'set';
+    }
+  }
+  return steps.map(({operation, amount}) => ({operation, amount}));
 }
 
 export function amountSignature(scene) {

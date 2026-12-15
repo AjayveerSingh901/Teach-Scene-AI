@@ -244,7 +244,7 @@ export function projectApi(store: ReturnType<typeof openProjects> | Awaited<Retu
           const id = singleProject![1];
           const result = projectIdPattern.test(id) ? await store.deleteProject(id, accountId) : "not_found";
           if (result === "not_found") throw new RequestError(404, "PROJECT_NOT_FOUND", "This project could not be found.");
-          if (result === "busy") throw new RequestError(409, "PROJECT_BUSY", "Wait for the current storyboard or render job to finish before deleting.");
+          if (result === "busy") throw new RequestError(409, "PROJECT_BUSY", "Wait for planning, storyboard generation or rendering to finish before deleting.");
           response.writeHead(204);
           return response.end();
         }

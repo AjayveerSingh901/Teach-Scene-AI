@@ -2,6 +2,12 @@
 
 ## Current Studio architecture
 
+### Numerical examples
+
+Bridge measurements and compound-interest examples share [English number parsing](../prototype/spoken-numbers.mjs). The [ledger](../app/coin-ledger.ts) accepts an opening deposit after an introduction, applies explicit balances and carries the last balance forward. When a drawing uses coin symbols, generation corrects mismatched counts and approval rejects remaining mismatches. Zero and balances over 14 use labeled account diagrams. Free-form narration still needs review.
+
+### Hosted services
+
 Use [project status](PROJECT-STATUS.md) for release evidence. The hosted design has four creator steps, Idea → Storyboard → Video → Share.
 
 ```text

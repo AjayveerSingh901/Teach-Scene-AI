@@ -1,11 +1,6 @@
 import { bridgeUnits, type BridgeMeasurement, type BridgeMeasurementKind, type BridgeUnit } from "./bridge-measurement-data.mjs";
 
-const numberWords: Record<string, number> = {
-  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
-  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
-  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
-  thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
-};
+import { amountPattern, amountValue, spokenTensHyphen, wholeWords } from "../prototype/spoken-numbers.mjs";
 
 const aliases: Record<BridgeUnit, string> = {
   coin: "coins?", penny: "penn(?:y|ies)", nickel: "nickels?", dime: "dimes?", quarter: "quarters?",
@@ -15,39 +10,6 @@ const aliases: Record<BridgeUnit, string> = {
 };
 const units = bridgeUnits.map(unit => aliases[unit]);
 const unitPatterns = units.map(unit => new RegExp(`^(?:${unit})$`, "i"));
-const digits = Object.keys(numberWords).slice(0, 10).join("|");
-const ones = Object.keys(numberWords).slice(1, 10).join("|");
-const teens = Object.keys(numberWords).slice(10, 20).join("|");
-const tens = Object.keys(numberWords).slice(20).join("|");
-const underHundred = `(?:(?:${tens})(?:[ -](?:${ones}))?|${teens}|${digits})`;
-const underThousand = `(?:(?:${ones}) hundred(?:(?: and)? ${underHundred})?|${underHundred})`;
-const wholeWords = `(?:${underThousand} thousand(?:(?: and)? ${underThousand})?|${underThousand})`;
-const signPattern = "(?:[+−-]\\s*|(?:minus|negative|plus|positive)\\s+)";
-const leadingSign = new RegExp("^" + signPattern);
-const amountPattern = `${signPattern}?(?:\\d+(?:,\\d{3})*(?:\\.\\d+|/\\d+)?|\\.\\d+|${wholeWords}(?: point (?:${digits})(?: (?:${digits}))*)?)`;
-const spokenTensHyphen = new RegExp("\\b(" + tens + ")-(?=(?:" + ones + ")\\b)", "gi");
-
-function amountValue(amount: string): number {
-  const signed = amount.toLowerCase().replaceAll(",", "");
-  const sign = signed.match(leadingSign)?.[0].trim();
-  const multiplier = sign && /^(?:[-−]|minus|negative)$/.test(sign) ? -1 : 1;
-  const normalized = signed.replace(leadingSign, "");
-  if (/^[\d.]/.test(normalized)) {
-    const [numerator, denominator = "1"] = normalized.split("/");
-    return multiplier * Number(numerator) / Number(denominator);
-  }
-  const [whole, decimal] = normalized.split(" point ");
-  let total = 0;
-  let group = 0;
-  for (const word of whole.split(/[ -]/)) {
-    if (word === "hundred") group *= 100;
-    else if (word === "thousand") { total += group * 1000; group = 0; }
-    else if (word !== "and") group += numberWords[word];
-  }
-  const fraction = decimal ? Number("0." + decimal.split(" ").map(word => numberWords[word]).join("")) : 0;
-  return multiplier * (total + group + fraction);
-}
-
 const unitAlternatives = units.map(unit => "(?:" + unit + ")").join("|");
 const lowerBound = "(" + amountPattern + ")(?:[\\s-]*(" + unitAlternatives + ")(?![\\p{L}\\p{N}]))?";
 const measurementPattern = new RegExp(

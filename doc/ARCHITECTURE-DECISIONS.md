@@ -7,6 +7,8 @@ Last reviewed 15 December 2026. Read [project status](PROJECT-STATUS.md) for imp
 | Public sign-up and real generation for each creator | Product requirement | Protect project ownership and private media. A demo-only experience or a worker tied to the owner’s laptop would limit independent use. |
 | Topic title plus optional explanation | Implemented | Keep the entry flow short. Create storyboard persists the idea and starts generation. Preserve legacy draft content when editing. |
 | Review before rendering | Implemented | Gemini generates narration and visual instructions. Keep revisions and identify the exact storyboard used by each render, including after failure. |
+| Narrated coin balances | Implemented locally, 15 December 2026 | Derive transactions from narrated amounts. Inferring earnings from drawings allowed incorrect illustrations to change the arithmetic. Carry balances forward until the narration changes them. |
+| Protect active planning on deletion | Implemented locally, 15 December 2026 | SQLite and Atlas check active work in the deletion transaction. Workers also check project availability before contacting Gemini to cover older queued requests. |
 | One voice per video and automatic captions | Implemented | Keep narration consistent. A Share post caption is separate from captions inside the video. |
 | Kokoro for new hosted narration | Implemented | Avoid dependence on paid speech credentials. Browser model download and device memory are real costs. SQLite supports local Kokoro. Legacy provider paths may still exist. |
 | SQLite locally, Atlas in production | Implemented | Maintain a simple local workspace and hosted account and queue persistence. Verify each backend independently. |

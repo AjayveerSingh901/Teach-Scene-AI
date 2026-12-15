@@ -1,4 +1,5 @@
-import { CompoundAmountError } from "../prototype/lesson-motion.mjs";
+import { CompoundAmountError, lessonFor, lessons } from "../prototype/lesson-motion.mjs";
+import { ledger } from "./coin-ledger.js";
 import { isCustomVisualType, MODES, validateStoryboard } from "../prototype/timeline.mjs";
 import type { StoryboardContent } from "./storyboard-types.js";
 import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
@@ -34,6 +35,19 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
     };
     try {
       validateStoryboard(input);
+      if (lessonFor(board.title) === lessons.compound) {
+        const transactions = ledger(input.scenes);
+        for (const [index, scene] of input.scenes.entries()) {
+          const expected = transactions[index].at(-1)?.resultingBalance;
+          const drawing = scene.illustration;
+          if (expected === undefined || !drawing || !("objects" in drawing)) continue;
+          const coins = drawing.objects.filter(item => item.shape === "coin").length;
+          if (coins && coins !== expected) {
+            return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD",
+              message: `Revise scene ${index + 1}. Its drawing shows ${coins} coins but the narrated balance is ${expected}.` } };
+          }
+        }
+      }
       return { input };
     } catch (error) {
       if (error instanceof CompoundAmountError) {

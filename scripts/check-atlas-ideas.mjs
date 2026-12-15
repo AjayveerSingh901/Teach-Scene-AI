@@ -85,6 +85,13 @@ try {
   const [a,b]=await Promise.all([call(path,202,body,'retry'),call(path,202,body,'retry')]);
   assert.equal(a.id,b.id);
   await call(path,409,body,'busy');
+  assert.equal(await studio.deleteProject(target.id,'owner'),'busy');
+  const respond=globalThis.fetch;
+  let duringPlanning;
+  globalThis.fetch=async(...args)=>{
+    duringPlanning=await studio.deleteProject(target.id,'owner');
+    return respond(...args);
+  };
   stop=studio.planning.start();
   async function completed(job){
     for(let i=0;i<60;i++){
@@ -96,6 +103,8 @@ try {
     assert.fail('Planning timed out');
   }
   await completed(a);
+  globalThis.fetch=respond;
+  assert.equal(duringPlanning,'busy');
   assert.equal(prompts[0].currentIdea.notes,'');
   assert.equal(prompts[0].currentIdea.title,'Currents');
   assert.deepEqual(prompts[0].teachingBeats,beats);
@@ -146,6 +155,7 @@ try {
   assert.equal((await call('explainer-formats')).items.length,0);
   assert.equal((await studio.templateSettings('owner')).defaultFormat,null);
   assert.deepEqual((await call('projects/'+target.id)).format.beats,beats);
+  assert.equal(await studio.deleteProject(target.id,'owner'),'deleted');
   console.log('Atlas planning and formats passed with local MongoDB and simulated Gemini.');
 } finally {
   server.close();

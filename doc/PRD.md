@@ -1,6 +1,7 @@
 # TeachScene AI V1 Product Requirements
 
 > Original requirements dated 2 December 2026. Later product decisions are in [decisions](ARCHITECTURE-DECISIONS.md) and the [roadmap](ROADMAP.md).
+> For current deletion behavior during planning, see the [Studio API](API-DESIGN.md). For supported coin examples, see [numerical examples](SYSTEM-DESIGN.md#numerical-examples).
 
 **Status** Final\
 **Date** 2 December 2026\

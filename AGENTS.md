@@ -8,6 +8,8 @@
 
 ## Work and verify
 
+Focused checks include [SQLite planning and deletion](prototype/planning-deletion.test.mjs), [Atlas planning and formats](scripts/check-atlas-ideas.mjs), [coin lessons](prototype/lesson-motion.test.mjs) and [bridge measurements](prototype/bridge-measurements.test.mjs). The Atlas script uses a disposable local MongoDB replica set and simulated Gemini.
+
 - Build one feature at a time. Start locally with isolated data. Distinguish SQLite, local Atlas mode and the live public deployment. Keep private credentials and user content out of Git, logs and handovers.
 - For code changes run `npm.cmd run typecheck`, `npm.cmd run build`, `npm.cmd test` and focused checks for the affected flow. For rendering changes inspect the actual video, audio and captions. Record any skipped or blocked checks.
 - For documentation changes validate paths, links, Git eligibility and `git diff --check`. Avoid changing runtime behavior during a documentation task.

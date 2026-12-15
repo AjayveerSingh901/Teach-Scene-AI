@@ -13,6 +13,8 @@ test('bridge labels retain spoken counts and measured values with their units', 
 });
 
 test('label validation handles grouped digits, spoken weights and fractional measurements', () => {
+  assert.ok(labelsMatchBridgeMeasurements('The folded bridge holds twenty five coins.', ['Folded: 25 coins']));
+  assert.ok(labelsMatchBridgeMeasurements('The folded bridge holds twenty-five coins.', ['Folded: 25 coins']));
   assert.ok(labelsMatchBridgeMeasurements('The folded deck holds one hundred and twenty grams.', ['Folded: 120 g', 'Load test']));
   assert.ok(labelsMatchBridgeMeasurements('The load reaches 1,200 grams and the bridge bends 1/2 inch.', ['Load: 1200 g', 'Bend: .5 in.']));
   assert.ok(labelsMatchBridgeMeasurements('Put a book at each end before testing.', ['Supports', 'Paper deck']));

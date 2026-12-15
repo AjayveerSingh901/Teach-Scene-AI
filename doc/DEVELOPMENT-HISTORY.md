@@ -962,3 +962,23 @@ Local prototype/media.mjs checks each stream against the timeline. In prototype/
 - Earlier commits a36f988 and a573c1e introduced hosted browser export and Instagram repost/history controls respectively. The owner reported a successful public video and showed a published Reel. Exact deployed revisions for those observations were not confirmed.
 - Documentation only. Added AI-HANDOVER.md and revised AGENTS.md, README.md, status, roadmap, decisions and the API, database and system guides. Flagged the historical PRD and circuit pipeline. No runtime changes or new deployment checks.
 - Next, confirm the deployed revision and check the hosted Idea panel with real Gemini and microphone permission.
+
+## 15 December 2026 - Narrated coin balances
+
+- Updated app/coin-ledger.ts and prototype/lesson-motion.mjs to calculate transactions from narration in order. Opening deposits can follow an introduction. Unspecified changes hold the last balance, so artwork cannot invent earnings.
+- Updated app/storyboard-generator.ts and app/storyboard-render.ts to align repaired stack descriptions and cues and reject mismatched coin counts on approval. In prototype/lesson-motion.test.mjs, examples with growing balances now explicitly narrate the increments.
+- Local Windows checks passed for typechecking, Studio and Remotion builds, and all 63 tests with native media tools outside the sandbox. Simulated Gemini generation produced 3, 6, 6, 6 in the final SVGs and a later opening deposit correctly established three coins. A scoped revision carried five coins forward. No live provider, new MP4, audio or caption inspection, push or deployment. Recognition remains limited to supported English phrases and number forms.
+- Next, verify the two example scripts with live Gemini in a disposable project.
+
+## 15 December 2026 - Spoken amounts and active planning
+
+- Shared English number recognition and conversion in prototype/spoken-numbers.mjs, app/bridge-measurements.ts and prototype/lesson-motion.mjs. In app/storyboard-generator.ts, zero and balances above 14 use account diagrams. Simulated generation and revision verified 25, 50, 120 and 1120 coins, including spaced and hyphenated forms. Added coverage in prototype/bridge-measurements.test.mjs and prototype/lesson-motion.test.mjs.
+- Updated app/projects.ts, app/planning-store.ts, app/atlas-workspace.ts, app/atlas-planning.ts and app/project-routes.ts. Both stores block deletion during queued and running planning, allow it after completion and check project availability before contacting Gemini. Added prototype/planning-deletion.test.mjs and expanded scripts/check-atlas-ideas.mjs.
+- Windows local checks passed for typechecking, Studio and Remotion builds, all 64 tests, isolated SQLite and a disposable MongoDB replica set with simulated Gemini. SQLite skipped a queued request for an already deleted project. Inspected the diagram, caption and decoded speech in a three-second 1080p H.264/AAC fixture with Windows narration. No live Gemini, hosted Atlas, Kokoro or deployment check.
+- Next, verify a large spoken balance with live Gemini in a disposable Studio project.
+
+## 15 December 2026 - Release preparation
+
+- Updated README.md, AGENTS.md, the AI handover, status, decisions, roadmap, API, database and system guides. Added current references to the historical PRD and circuit pipeline without rewriting their original requirements.
+- Local and remote main matched ebdce16 before release preparation. Repeated typecheck, Studio and Remotion builds, the 64-test suite and the isolated Atlas planning and format checks with simulated Gemini. All passed. Checked internal documentation paths and anchors. No production workflow was exercised.
+- Next, confirm the deployed revision before testing the hosted Idea panel.
