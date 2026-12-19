@@ -41,7 +41,7 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
         const transactions = ledger(board.scenes.map(scene => {
           const {coinTemplate, transactions} = scene.visual.parameters;
           return coinTemplate === undefined ? {narration: scene.narration, bridgeMeasurements: scene.visual.parameters.bridgeMeasurements} : {
-            narration: coinTemplate, coinSteps: transactions ?? [],
+            narration: coinTemplate, coinSteps: transactions ?? [], coinSource: scene.visual.parameters.coinSource,
           };
         }), scene => { throw new CoinReviewError("Revise scene " + scene + " using the coin plan and supported teaching prompts. Check the amounts and any older free-form wording."); });
         for (const [index, scene] of input.scenes.entries()) {

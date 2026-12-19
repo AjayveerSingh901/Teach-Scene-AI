@@ -62,7 +62,7 @@ test("Instagram history removal preserves repost and retry protection", async t 
   assert.equal(queue("g", retry.id).kind, "accepted");
 });
 
-test("a transient permalink failure retries the saved media ID without publishing twice", async t => {
+test("permalink checks retire deleted projects and missing videos but retry transient failures without republishing", async t => {
   const {build}=await import("esbuild");
   const {createRequire}=await import("node:module");
   const {outputFiles}=await build({entryPoints:["app/instagram-worker.ts"],bundle:true,
@@ -73,7 +73,9 @@ test("a transient permalink failure retries the saved media ID without publishin
   const ids=[];
   const row={status:"processing",container_id:"container",destination_id:"123",status_checks:0};
   const hidden={...row,id:"removed",status:"published",media_id:"hidden",claim_token:"old"};
-  let first=true;
+  const retired=['deleted','missing'].map(id=>({...hidden,id,video_id:id,media_id:id}));
+  const queue=[...retired,hidden];
+  const stopped=[];
   let rechecked=false;
   const instagram={
     getPost:id=>{
@@ -82,20 +84,22 @@ test("a transient permalink failure retries the saved media ID without publishin
       return {...hidden,hidden:1,claim_token:null};
     },
     claimNext:()=>{
-      if(first){first=false;return hidden;}
+      if(queue.length)return queue.shift();
       return row.permalink ? undefined : row;
     },
     getConnection:()=>({destination_id:"123",expires_at_ms:Date.now()+60000,token_cipher:"mock"}),
     commitPublication:()=>true,
-    transition:(_,status,opts)=>Object.assign(row,{status,media_id:opts.mediaId??row.media_id,
+    transition:(claimed,status,opts)=>retired.includes(claimed) ? stopped.push([claimed.id,status,opts.next,opts.mediaId]) : Object.assign(row,{status,media_id:opts.mediaId??row.media_id,
       status_checks:opts.checks,permalink:opts.url,next:opts.next}),
   };
-  const stop=mod.exports.startInstagramWorker({instagram,owns:()=>true,renders:{getVideo:()=>({video:{}})}},{},{
+  const stop=mod.exports.startInstagramWorker({instagram,owns:id=>id!=="deleted",
+    renders:{getVideo:id=>id==="missing"?undefined:({video:{projectId:id}})}},{},{
     decrypt:()=>"",containerStatus:()=>"FINISHED",publish:()=>{posts++;return "789";},
     permalink:id=>{ids.push(id);if(ids.length===1)throw Error("offline");return "https://www.instagram.com/reel/example/";},
   });
   t.after(stop);
-  for(let i=0;i<60&&!row.permalink;i++)await new Promise(resolve=>setTimeout(resolve,100));
+  for(let i=0;i<90&&!row.permalink;i++)await new Promise(resolve=>setTimeout(resolve,100));
+  assert.deepEqual(stopped,retired.map(r=>[r.id,"published",undefined,undefined]));
   assert.ok(rechecked);
   assert.deepEqual(ids,["789","789"]);
   assert.equal(posts,1);

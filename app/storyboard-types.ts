@@ -29,6 +29,7 @@ export type Scene = {
       illustration?: Illustration;
       balanceDependent?: boolean;
       coinTemplate?: string;
+      coinSource?: { narration: string; startingBalance: number };
       transactions?: CoinTransaction[];
       paperBridgePhase?: keyof typeof PAPER_BRIDGE_PHASES;
     };

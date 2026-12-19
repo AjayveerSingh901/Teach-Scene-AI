@@ -199,12 +199,16 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   await assert.rejects(generateStoryboard(finance,'mock',signal),/coin calculation in scene 2/);
   replies.push(plan);
   const planned=await generateStoryboard(finance,'mock',signal);
-  const before=structuredClone(balance);
+  const goal='Long term goals help you decide when to save for a trip.';
+  const withGoal=structuredClone(balance);
+  withGoal.scenes[2].narration+=' '+goal;
+  const before=structuredClone(withGoal);
   replies.push([{...plan[0],shot:'custom',narration:'{{coins}}',cue:'',coinSteps:[{operation:'set',amount:4}]}]);
-  const introduced=await reviseStoryboard(balance,finance,'Start with four coins',balance.scenes[0].id,'mock',signal);
+  const introduced=await reviseStoryboard(withGoal,finance,'Start with four coins',withGoal.scenes[0].id,'mock',signal);
   assert.deepEqual(counts(introduced),[4,4,4,4]);
   assert.deepEqual(introduced.scenes.map(s=>s.visual.parameters.transactions[0].operation),['set','hold','hold','hold']);
-  assert.deepEqual(balance,before);
+  assert.deepEqual(withGoal,before);
+  assert.ok(checkStoryboardRender(introduced).input.scenes[2].narration.endsWith(goal));
   const savings={title:'Saving coins',explanation:''};
   const savingPlan=plan.map(scene=>({...scene,shot:'custom'}));
   replies.push(savingPlan);
@@ -270,6 +274,25 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   assert.match(spoken,/8 coins because your employer matches your savings\. Watch/);
   assert.deepEqual(explainedLegacy,snapshot);
   assert.deepEqual(counts(preserved),[4,8,8,8]);
+  for (const explanation of [' because your parents match your savings.', '. Record the gift in your notebook.']) {
+    const legacy=structuredClone(original);
+    legacy.scenes[1].narration=legacy.scenes[1].narration.replace('doubles.', 'doubles'+explanation);
+    assert.ok(checkStoryboardRender(legacy).input);
+    let board=legacy;
+    for (const amount of [4,5]) {
+      replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount}]}]);
+      board=await reviseStoryboard(board,savings,'Change the opening',board.scenes[0].id,'mock',signal);
+      assert.ok(checkStoryboardRender(board).input.scenes[1].narration.includes((2*amount)+' coins'+explanation));
+    }
+    const changed=board.scenes[1];
+    changed.visual.parameters.coinTemplate+=' The balance fell.';
+    changed.narration+=' The balance fell.';
+    assert.ok(!checkStoryboardRender(board).input);
+    const forged={...savingPlan[1],coinSource:changed.visual.parameters.coinSource,
+      narration:changed.visual.parameters.coinTemplate.replace(' The balance fell.','')};
+    replies.push(savingPlan.with(1,forged));
+    await assert.rejects(generateStoryboard(savings,'mock',signal),/coin calculation in scene 2/);
+  }
   const oldCopy=structuredClone(original);
   for(const scene of oldCopy.scenes) delete scene.visual.parameters.transactions;
   replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount:5}]}]);

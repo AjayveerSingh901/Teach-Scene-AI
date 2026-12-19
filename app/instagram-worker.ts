@@ -25,7 +25,12 @@ export function startInstagramWorker(workspace: ReturnType<typeof openProjects> 
     // A link lookup must never re-enter the publication path.
     if (row.status === "published") {
       let url: string | null = null;
-      if (row.media_id && video && await workspace.owns(video.projectId, row.owner_id)) {
+      if (!video || !await workspace.owns(video.projectId, row.owner_id)) {
+        // Retain publication history and deduplication, but retire this lookup.
+        await store.transition(row, "published", { message: "Published. The source project or video is unavailable." });
+        return;
+      }
+      if (row.media_id) {
         const connection = await store.getConnection(row.owner_id);
         if (connection?.destination_id === row.destination_id && connection.expires_at_ms > Date.now()) {
           try {

@@ -4,7 +4,7 @@ import { amountPattern } from "../prototype/spoken-numbers.mjs";
 import type { CoinTransaction } from "./storyboard-types.js";
 
 type Step = Pick<CoinTransaction, "operation" | "amount"> & { statement?: boolean };
-type Input = { narration?: unknown; coinSteps?: unknown; transactions?: unknown; bridgeMeasurements?: unknown };
+type Input = { coinSource?: unknown; narration?: unknown; coinSteps?: unknown; transactions?: unknown; bridgeMeasurements?: unknown };
 
 const quantity = new RegExp("\\b" + amountPattern + "\\b|\\d|[=+×÷%$€£₹]", "i");
 // Counted people, teaching points and time spans do not state a balance.
@@ -112,10 +112,28 @@ export function legacyCoinPlan(narration: string, rows: CoinTransaction[]) {
   return {narration: template + narration.slice(cursor), coinSteps: steps};
 }
 
+// Only the server can attach the original prose of an untouched scene.
+// Replay its old arithmetic separately so a later edit cannot turn a result
+// into a reset or change the action that an explanation belongs to.
+function matchesSource(source: unknown, template: string, steps: Step[]): boolean {
+  if (!source || typeof source !== "object") return false;
+  const { narration, startingBalance } = source as Record<string, unknown>;
+  if (typeof narration !== "string" || narration.includes(coinMarker) ||
+      typeof startingBalance !== "number" || !Number.isSafeInteger(startingBalance) || startingBalance < 0) return false;
+  const [rows] = replay([{narration}], startingBalance);
+  if (!rows.length) return false;
+  const plan = legacyCoinPlan(narration, rows);
+  return plan?.narration.trim() === template && plan.coinSteps.length === steps.length &&
+    plan.coinSteps.every((step, i) => step.operation === steps[i]?.operation && step.amount === steps[i]?.amount);
+}
+
 // Structured plans supply operations only. Compute every opening and closing balance here.
 // Older boards without a template are imported from narration and checked against saved rows.
 export function ledger(scenes: Input[], invalid?: (scene: number) => never) {
-  let balance: number | undefined;
+  return replay(scenes, undefined, invalid);
+}
+
+function replay(scenes: Input[], balance: number | undefined, invalid?: (scene: number) => never) {
   let calculated = false;
   let structured = false;
   return scenes.map((scene, i) => {
@@ -128,10 +146,16 @@ export function ledger(scenes: Input[], invalid?: (scene: number) => never) {
     const text = String(scene.narration ?? "");
     if (scene.bridgeMeasurements && scene.coinSteps === undefined) return [];
     const planned = scene.coinSteps !== undefined;
-    if (planned) structured = true;
     if (structured && !planned) return reject();
-    if (planned && (!Array.isArray(scene.coinSteps) || !scene.coinSteps.length || scene.coinSteps.length > 8 ||
-        !allowedTemplate(text, scene.coinSteps))) return reject();
+    if (planned) {
+      structured = true;
+      const steps = scene.coinSteps;
+      if (!Array.isArray(steps) || !steps.length || steps.length > 8) return reject();
+      const valid = scene.coinSource === undefined
+        ? allowedTemplate(text, steps)
+        : matchesSource(scene.coinSource, text, steps);
+      if (!valid) return reject();
+    }
     if (!planned && text.includes(coinMarker)) return reject();
     const ranges = planned ? [] : coinOperationRanges(scene, balance === undefined);
     const steps: Step[] = planned ? scene.coinSteps as Step[] : ranges;

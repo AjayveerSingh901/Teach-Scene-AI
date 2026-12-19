@@ -334,6 +334,9 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     throw new StoryboardError("INVALID_STORYBOARD",
       "Check the coin calculation in scene " + scene + ". Use whole, nonnegative balances. Put all arithmetic in the transaction plan, including a hold for an unchanged balance.", true);
   }
+  // Never accept migration metadata from a generated scene or revision patch.
+  const sources = scenes.map((scene, i) => scene === previousScenes[i]
+    ? scene.coinSource as { narration: string; startingBalance: number } | undefined : undefined);
   const priorTransactions = financial ? ledger(previousScenes) : [];
   const firstPlan = scenes.findIndex(scene => scene.coinSteps !== undefined);
   if (firstPlan >= 0) scenes.forEach((scene, index) => {
@@ -344,21 +347,20 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
       // An untouched qualitative scene has no transaction history to replay.
       // Never turn an unparseable numerical operation into an implicit hold.
       if (coinOperations(scene, true).length || scene.transactions !== undefined) invalidBalance(index + 1);
-      scenes[index] = {...scene, narration: coinMarker, coinSteps: [{operation:"hold", amount:0}], cue:""};
-      repaired.add(index);
-      return;
     }
-    const migrated = legacyCoinPlan(String(scene.narration), rows);
+    const narration = String(scene.narration);
+    sources[index] = { narration, startingBalance: rows[0]?.startingBalance ?? 0 };
+    const migrated = legacyCoinPlan(narration, rows);
     if (!migrated) invalidBalance(index + 1);
     scenes[index] = {...scene, ...migrated};
     repaired.add(index);
   });
-  const transactions = financial ? ledger(scenes, invalidBalance) : [];
+  const transactions = financial ? ledger(scenes.map((scene, i) => ({...scene, coinSource: sources[i]})), invalidBalance) : [];
   const templates = new Map<number, string>();
   if (financial) scenes.forEach((scene, index) => {
     if (scene.coinSteps === undefined) return;
     let template = String(scene.narration).trim();
-    if (template === coinMarker || teachingPrompts.some(prompt => template === coinMarker + " " + prompt)) {
+    if (!sources[index] && (template === coinMarker || teachingPrompts.some(prompt => template === coinMarker + " " + prompt))) {
       const spokenWords = words(describeCoins(template, transactions[index])).length;
       const guide = guidedTemplate(transactions[index].at(-1)!.operation, index, scenes.length, spokenWords);
       template += guide.slice(coinMarker.length);
@@ -527,6 +529,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
       params.transactions = entries;
       if (templates.has(index)) {
         params.coinTemplate = templates.get(index);
+        if (sources[index]) params.coinSource = sources[index];
         params.balanceDependent = true;
       }
       const count = entries.at(-1)!.resultingBalance;
@@ -701,6 +704,7 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
 function sceneInput(scene: Scene) {
   return {
     title: scene.title,
+    coinSource: scene.visual.parameters.coinSource,
     narration: scene.visual.parameters.coinTemplate ?? scene.narration,
     coinSteps: scene.visual.parameters.coinTemplate ? scene.visual.parameters.transactions?.map(({operation, amount}) => ({operation, amount})) : undefined,
     visualType: scene.visual.type,
@@ -746,7 +750,8 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
     "Omit labels to keep existing non-measurement labels. Return an empty labels array to remove them, or two to four short labels to replace them. Update any bridge measurement facts in the narration.",
     coinDirection,
     "Keep overall narration between 150 and 300 spoken words. A nonempty cue must match exactly one spoken phrase in that scene. Leave reviewNote empty unless an unresolved source conflict remains. Do not use reviewNote to describe changes you made.",
-    JSON.stringify({ instruction, targetSceneId, savedIdea: idea, teachingBeats: format?.beats, storyboard: source }),
+    JSON.stringify({ instruction, targetSceneId, savedIdea: idea, teachingBeats: format?.beats,
+      storyboard: source.map(({coinSource, ...scene}) => scene) }),
   ].join("\n");
   const count = targetSceneId ? 1 : source.length;
   const { scenes: sceneArray } = schema.properties;
