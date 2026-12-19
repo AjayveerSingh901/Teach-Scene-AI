@@ -53,8 +53,10 @@ export const instagramHistoryMigration = `
   PRAGMA user_version = 20;
 `;
 
+export const instagramMediaMigration = "ALTER TABLE instagram_posts ADD COLUMN media_id TEXT; PRAGMA user_version = 21;";
+
 export type InstagramPostRow = {
-  repost_of?: string | null; hidden?: number;
+  media_id?: string | null; repost_of?: string | null; hidden?: number;
   id: string; owner_id: string; video_id: string; destination_id: string; username: string; caption: string;
   request_key: string; status: InstagramPost["status"]; container_id: string | null; permalink: string | null;
   message: string | null; created_at_ms: number; media_until_ms: number; status_checks: number;
@@ -63,13 +65,14 @@ export type InstagramPostRow = {
 type Row = InstagramPostRow;
 export type InstagramConnectionRecord = { destination_id: string; username: string; token_cipher: string; expires_at_ms: number };
 type Connection = InstagramConnectionRecord;
-export type InstagramTransition = { container?: string; url?: string | null; message?: string; checks?: number; next?: number; checkedAt?: number };
+export type InstagramTransition = { mediaId?: string; container?: string; url?: string | null; message?: string; checks?: number; next?: number; checkedAt?: number };
 type OAuthState = { owner_id: string; video_id: string; return_origin: string };
 export const instagramCheckInterval = 60_000;
 export const stateHash = (state: string) => createHash("sha256").update(state).digest("hex");
 
 export function publicPost(row: Row): InstagramPost {
   return { id: row.id, destinationId: row.destination_id, destination: row.username, caption: row.caption, status: row.status,
+    linkRetryAt: row.status === "published" && row.media_id && !row.permalink ? row.next_check_ms ?? undefined : undefined,
     permalink: row.permalink, message: row.message, createdAt: new Date(row.created_at_ms).toISOString() };
 }
 
@@ -92,7 +95,7 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
   function latestPublished(owner: string, video: string, destination: string) {
     return latest.get(owner, video, destination)?.id as string | undefined;
   }
-  const remove = db.prepare(`UPDATE instagram_posts SET hidden=1 WHERE id=? AND owner_id=? AND video_id=?
+  const remove = db.prepare(`UPDATE instagram_posts SET hidden=1, next_check_ms=NULL, claim_token=NULL, claim_until_ms=NULL WHERE id=? AND owner_id=? AND video_id=?
     AND status IN ('failed','published')`);
   const existing = db.prepare("SELECT id FROM instagram_posts WHERE video_id=? AND destination_id=? AND status NOT IN ('failed','published')");
   const addPost = db.prepare(`INSERT INTO instagram_posts
@@ -100,7 +103,7 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
     VALUES (?,?,?,?,?,?,?,'queued',?,?,?,?)`);
   const history = db.prepare("SELECT * FROM instagram_posts WHERE owner_id=? AND video_id=? AND hidden=0 ORDER BY rowid DESC LIMIT 20");
   const next = db.prepare(`SELECT id FROM instagram_posts
-    WHERE status IN ('queued','preparing','processing','publishing','checking') AND next_check_ms<=?
+    WHERE hidden=0 AND status IN ('queued','preparing','processing','publishing','checking','published') AND next_check_ms<=?
     AND (claim_token IS NULL OR claim_until_ms<=?) ORDER BY next_check_ms,rowid LIMIT 1`);
   const claim = db.prepare(`UPDATE instagram_posts SET claim_token=?, claim_until_ms=?,
     status=CASE status WHEN 'queued' THEN 'preparing' WHEN 'publishing' THEN 'checking' ELSE status END
@@ -112,8 +115,8 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
     AND EXISTS (SELECT 1 FROM video_versions v JOIN render_jobs r ON r.id=v.render_job_id
       JOIN projects p ON p.id=r.project_id WHERE v.id=instagram_posts.video_id
       AND p.owner_id=instagram_posts.owner_id AND p.deleted_at_ms IS NULL)`);
-  const update = db.prepare(`UPDATE instagram_posts SET status=?, container_id=?, permalink=?, message=?, status_checks=?,
-    next_check_ms=?, last_check_ms=?, claim_token=NULL, claim_until_ms=NULL WHERE id=? AND claim_token=?`);
+  const update = db.prepare(`UPDATE instagram_posts SET status=?, media_id=?, container_id=?, permalink=?, message=?, status_checks=?,
+    next_check_ms=?, last_check_ms=?, claim_token=NULL, claim_until_ms=NULL WHERE hidden=0 AND id=? AND claim_token=?`);
   const requestCheck = db.prepare(`UPDATE instagram_posts SET next_check_ms=?, status_checks=0
     WHERE id=? AND owner_id=? AND video_id=? AND status='checking' AND next_check_ms IS NULL
     AND (last_check_ms IS NULL OR last_check_ms<=?)`);
@@ -151,7 +154,7 @@ export function instagramStore(db: DatabaseSync, transaction: <T>(fn: () => T) =
   }
 
   function transition(row: Row, status: Row["status"], opts: InstagramTransition = {}) {
-    update.run(status, opts.container ?? row.container_id, opts.url ?? row.permalink, opts.message ?? null,
+    update.run(status, opts.mediaId ?? row.media_id ?? null, opts.container ?? row.container_id, opts.url ?? row.permalink, opts.message ?? null,
       opts.checks ?? row.status_checks, opts.next ?? null, opts.checkedAt ?? row.last_check_ms, row.id, row.claim_token);
   }
 

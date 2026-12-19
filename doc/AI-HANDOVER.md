@@ -1,8 +1,8 @@
 # TeachScene AI handover
 
-Updated 15 December 2026 for the coin ledger and planning deletion changes. Read [project status](PROJECT-STATUS.md) for the next check. Confirm the revision running on Render separately from GitHub.
+Updated 19 December 2026. Local Chrome exported a four-scene coin lesson with the employer-match explanation preserved, showing 4, 8, 26 and 26 coins, with simulated Gemini and real local Kokoro. Next verify the hosted workflow using real Gemini. Currency support is deferred to v1.1. SQLite now migrates to v21. Visible published Reels with saved media IDs retry missing links independently. The Atlas script checks that hiding history cancels retries. Read [project status](PROJECT-STATUS.md) for the next check. Confirm the revision running on Render separately from GitHub.
 
-For a balance mismatch, trace [spoken amounts](../prototype/spoken-numbers.mjs), [transactions](../app/coin-ledger.ts) and [approval](../app/storyboard-render.ts). For blocked deletion, check planning as well as storyboard and render jobs. Run [the Atlas checks](../scripts/check-atlas-ideas.mjs) with a local MongoDB executable and simulated Gemini. The [SQLite regression](../prototype/planning-deletion.test.mjs) runs in the normal suite.
+For approved teaching prompts and operation-specific sentences see [coin narration](../app/coin-narration.ts). For financial coin scenes under any title, start with the coinSteps plan and coinTemplate. Check the calculated rows against narration, diagrams and stacks. For legacy boards, trace [spoken amounts](../prototype/spoken-numbers.mjs), [transactions](../app/coin-ledger.ts) and [approval](../app/storyboard-render.ts). For blocked deletion, check planning as well as storyboard and render jobs. Run [the Atlas checks](../scripts/check-atlas-ideas.mjs) with a local MongoDB executable and simulated Gemini. The [SQLite regression](../prototype/planning-deletion.test.mjs) runs in the normal suite.
 
 ## Start a session
 

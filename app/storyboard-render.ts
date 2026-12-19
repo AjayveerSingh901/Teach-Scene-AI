@@ -1,8 +1,10 @@
-import { CompoundAmountError, lessonFor, lessons } from "../prototype/lesson-motion.mjs";
-import { ledger } from "./coin-ledger.js";
+import { CompoundAmountError } from "../prototype/lesson-motion.mjs";
+import { hasCoinLedger, ledger, accountLabels, describeCoins } from "./coin-ledger.js";
 import { isCustomVisualType, MODES, validateStoryboard } from "../prototype/timeline.mjs";
 import type { StoryboardContent } from "./storyboard-types.js";
 import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
+
+class CoinReviewError extends Error {}
 
 const circuitMotion: Record<string, string> = {
   open: "Highlight the gap in the switch. Leave the bulb dark.",
@@ -35,10 +37,33 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
     };
     try {
       validateStoryboard(input);
-      if (lessonFor(board.title) === lessons.compound) {
-        const transactions = ledger(input.scenes);
+      if (hasCoinLedger(board.scenes.map(scene => ({narration: scene.narration, ...scene.visual.parameters})))) {
+        const transactions = ledger(board.scenes.map(scene => {
+          const {coinTemplate, transactions} = scene.visual.parameters;
+          return coinTemplate === undefined ? {narration: scene.narration, bridgeMeasurements: scene.visual.parameters.bridgeMeasurements} : {
+            narration: coinTemplate, coinSteps: transactions ?? [],
+          };
+        }), scene => { throw new CoinReviewError("Revise scene " + scene + " using the coin plan and supported teaching prompts. Check the amounts and any older free-form wording."); });
         for (const [index, scene] of input.scenes.entries()) {
-          const expected = transactions[index].at(-1)?.resultingBalance;
+          const parameters = board.scenes[index].visual.parameters;
+          const stored = parameters.transactions;
+          const computed = transactions[index];
+          const mismatch = stored && (stored.length !== computed.length || computed.some((entry, i) =>
+            entry.amount !== stored[i]?.amount || entry.operation !== stored[i]?.operation ||
+            entry.startingBalance !== stored[i]?.startingBalance || entry.resultingBalance !== stored[i]?.resultingBalance));
+          const entries = stored ?? computed;
+          const expected = entries.at(-1)?.resultingBalance;
+          const account = scene.visualType === "diagram" &&
+            (parameters.balanceDependent || scene.labels?.[0] === "Account balance");
+          if ((parameters.coinTemplate !== undefined && !account &&
+              (!scene.illustration || !("objects" in scene.illustration) ||
+               scene.illustration.objects.filter(item => item.shape === "coin").length !== expected)) ||
+              mismatch || (parameters.coinTemplate !== undefined &&
+              describeCoins(parameters.coinTemplate, entries) !== scene.narration) ||
+              (account && (expected === undefined || JSON.stringify(scene.labels) !== JSON.stringify(accountLabels(expected))))) {
+            return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD",
+              message: "Revise scene " + (index + 1) + ". Its coin transactions, narration and account labels must agree." } };
+          }
           const drawing = scene.illustration;
           if (expected === undefined || !drawing || !("objects" in drawing)) continue;
           const coins = drawing.objects.filter(item => item.shape === "coin").length;
@@ -50,7 +75,7 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
       }
       return { input };
     } catch (error) {
-      if (error instanceof CompoundAmountError) {
+      if (error instanceof CompoundAmountError || error instanceof CoinReviewError) {
         return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: error.message } };
       }
       return { failure: { code: "UNSUPPORTED_RENDER_STORYBOARD", message: "Use three to eight supported scenes with valid narration cues and motion phases." } };

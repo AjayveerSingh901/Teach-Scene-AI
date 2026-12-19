@@ -5,6 +5,7 @@ export type InstagramPost = {
   destination: string;
   caption: string;
   status: "queued" | "preparing" | "processing" | "publishing" | "checking" | "published" | "failed";
+  linkRetryAt?: number;
   permalink: string | null;
   message: string | null;
   createdAt: string;

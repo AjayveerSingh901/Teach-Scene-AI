@@ -138,9 +138,13 @@ test('an abandoned browser does not block a second upload or MP4 verification', 
         url,rows[1].job,1,'video.mp4',async()=>true);
       assert.deepEqual(position,{offset,total:mp4.length,checksum});
     }
+    if(offset+data.length===mp4.length) rows[1].leaseUntilMs=Date.now()+5000;
     await browserTransfer(req,res,url,rows[1].job,1,'video.mp4',async()=>true);
     assert.equal(status,offset+data.length===mp4.length?202:204);
   }
+  assert.equal(rows[1].job.stage,"verifying");
+  assert.equal(rows[1].waitingForUpload,undefined);
+  assert.ok(rows[1].leaseUntilMs>Date.now()+10000);
   await until(()=>saved.length===1 || rows[1].job.status==='failed');
   assert.equal(saved[0]?.video.renderJobId,'second');
   assert.equal(saved[0].sha256,checksum);

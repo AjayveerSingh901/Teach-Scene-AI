@@ -316,6 +316,12 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
         const tokens = new Set(live.map(item => item.claimToken));
         for (const task of snapshot) if (!tokens.has(task.token)) await discard(task);
       }
+      // Keep accepted uploads alive while another verification occupies the worker.
+      for (const task of waiting.values()) {
+        if (task.ready) await jobs.updateOne({ _id: task.row._id, claimToken: task.token,
+          "job.status": "running", "job.stage": "verifying", leaseUntilMs: { $gt: now } },
+          { $max: { leaseUntilMs: now + leaseMs } });
+      }
       if (current) {
         const { row, token, controller, progress } = current;
         const claim = await jobs.updateOne({ _id: row._id, claimToken: token, "job.status": "running", waitingForUpload: { $ne: true } }, {
@@ -328,7 +334,7 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
       for (const task of waiting.values()) {
         if (!task.ready) continue;
         const claim = await jobs.updateOne({ _id: task.row._id, claimToken: task.token,
-          "job.status": "running", leaseUntilMs: { $gt: now }, waitingForUpload: true },
+          "job.status": "running", leaseUntilMs: { $gt: now }, "job.stage": "verifying" },
           { $set: { "job.stage": "verifying", "job.progressPercent": null, leaseUntilMs: now + leaseMs },
             $unset: { waitingForUpload: "" } });
         if (!claim.matchedCount) { await discard(task); continue; }
@@ -391,7 +397,16 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
           if (!claim.matchedCount) return;
           if (stopped) throw new Error("Worker stopping.");
           const task: Session = { row, token, directory, ready: false,
-            unregister: registerUpload(directory, row._id, row.job.attempt, () => { task.ready = true; }) };
+            unregister: registerUpload(directory, row._id, row.job.attempt, async () => {
+              const now = Date.now();
+              const accepted = await jobs.updateOne({ _id: row._id, claimToken: token, waitingForUpload: true,
+                "job.status": "running", leaseUntilMs: { $gt: now } }, {
+                $set: { "job.stage": "verifying", "job.progressPercent": null, leaseUntilMs: now + leaseMs },
+                $unset: { waitingForUpload: "" },
+              });
+              task.ready = accepted.matchedCount === 1;
+              return task.ready;
+            }) };
           waiting.set(token, task);
           directory = undefined; // Session owns the files until verification or cancellation.
           return;

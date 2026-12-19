@@ -105,29 +105,43 @@ function coinCount(value) {
   return amountValue(value);
 }
 
-export function coinOperations(scene, opening = false) {
+// Preserve source ranges for scoped legacy edits. Consumers that only need
+// arithmetic use coinOperations so offsets never become transaction metadata.
+export function coinOperationRanges(scene, opening = false) {
   const text = String(scene.narration ?? '').toLowerCase();
   const matches = [...text.matchAll(coinAction)];
   const balances = [...text.matchAll(statedBalance)];
-  const steps = matches.map(({1: verb, 2: number, index}) => ({
-    index,
+  /** @type {Array<{index:number, end:number, operation:'set'|'add'|'subtract'|'multiply', amount:number, statement?:boolean}>} */
+  const steps = matches.map(({0: phrase, 1: verb, 2: number, index}) => ({
+    index, end: index + phrase.length,
     operation: /^(remove|withdraw|spend|lose|subtract)/.test(verb) ? 'subtract' :
       verb.startsWith('start') ? 'set' : 'add',
     amount: coinCount(number),
   }));
+  const multiplier = /\b(?:(?:balance|deposit|money|principal|investment|coins?|total)\s+(?:now\s+)?(doubles?|triples?)|(double|triple)\s+(?:(?:the|your|our|my)\s+)?(?:balance|deposit|money|principal|investment|coins?|total))\b/g;
+  for (const match of text.matchAll(multiplier)) {
+    if (/\b(?:not|never|don’t|don't|avoid)\s+(?:ever\s+)?$/.test(text.slice(0, match.index))) continue;
+    steps.push({index: match.index, end: match.index + match[0].length, operation: 'multiply', amount: (match[1] ?? match[2]).startsWith('d') ? 2 : 3});
+  }
+  const result = new RegExp('\\b(?:doubles?|triples?)\\s+to\\s+(' + amount + ')\\s+coins?\\b', 'gi');
+  for (const match of text.matchAll(result)) balances.push(match);
   for (const match of balances) {
-    steps.push({index: match.index, operation: 'set', amount: coinCount(match[1])});
+    steps.push({index: match.index, end: match.index + match[0].length, statement: true, operation: 'set', amount: coinCount(match[1])});
   }
   steps.sort((a, b) => a.index - b.index);
   if (opening) {
     const initial = text.slice(0, steps[0]?.index ?? text.length)
       .match(new RegExp('\\b(' + amount + ')\\s+(?:(?:original|initial)\\s+)?coins?\\b'));
-    if (initial) steps.unshift({index: initial.index, operation: 'set', amount: coinCount(initial[1])});
+    if (initial) steps.unshift({index: initial.index, end: initial.index + initial[0].length, operation: 'set', amount: coinCount(initial[1])});
     else if (steps.length && steps[0].index === matches[0]?.index && matches[0][1] === 'deposit') {
       steps[0].operation = 'set';
     }
   }
-  return steps.map(({operation, amount}) => ({operation, amount}));
+  return steps;
+}
+
+export function coinOperations(scene, opening = false) {
+  return coinOperationRanges(scene, opening).map(({index, end, ...step}) => step);
 }
 
 export function amountSignature(scene) {

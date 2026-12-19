@@ -23,6 +23,10 @@ Follow the [hosted verification checklist](PROJECT-STATUS.md#follow-up-checks) a
 4. **Inspect the result.** Verify codecs, dimensions, duration, both tracks, seeking and playback. Compare first, middle and final frames and scene boundaries. Check moving objects, labels, shadow alignment, caption wrapping and narration sync. Watch for drift near the end.
 5. **Measure and break it.** Record browser, OS, hardware, memory where measurable, first and cached load time, export time, file size and errors. Start on desktop Chrome. Test mobile and other browsers separately. Exercise cancellation, refresh, tab suspension and unsupported codecs. Preserve the storyboard and previous MP4 after failure.
 
+## V1.1 currency support
+
+V1 validates whole-coin examples. Currency support is deferred to v1.1. Define units, precision, rounding and matching narration and labels before supporting monetary examples.
+
 ## V2 scheduled publishing
 
 Design time zones, rescheduling, cancellation, restart recovery and duplicate prevention. Keep manual publishing available. Scheduling is deferred.

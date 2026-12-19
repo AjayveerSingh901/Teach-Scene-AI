@@ -42,6 +42,16 @@ try {
   Object.assign(process.env,{MONGODB_URI:uri+'/?replicaSet=ideas',MONGODB_DATABASE:'studio_test',GEMINI_API_KEY:'mock'});
   const db=client.db('studio_test');
   studio=await openAtlasWorkspace();
+  const posts=db.collection('instagram_posts');
+  await posts.insertOne({_id:'late',id:'late',owner_id:'owner',video_id:'test',status:'published',
+    destination_id:'demo',media_id:'789',next_check_ms:0,claim_token:null});
+  const pendingLink=await studio.instagram.claimNext();
+  assert.equal(pendingLink.id,'late');
+  assert.equal(await studio.instagram.removeHistory('late','owner','test'),true);
+  await studio.instagram.transition(pendingLink,'published',{next:Date.now()});
+  assert.equal((await studio.instagram.getPost('late')).next_check_ms,null);
+  await posts.updateOne({_id:'late'},{$set:{next_check_ms:0}});
+  assert.equal(await studio.instagram.claimNext(),undefined);
   const api=projectApi(studio);
   server.on('request',(req,res)=>api(req,res,new URL(req.url,origin),req.headers.account));
   server.listen(0,'127.0.0.1');

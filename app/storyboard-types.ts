@@ -10,7 +10,7 @@ export type VisualType = typeof visualTypes[number];
 export type ReviewFlag = { code: string; message: string; blocking: boolean };
 export type CoinTransaction = {
   startingBalance: number;
-  operation: "set" | "add" | "subtract" | "hold";
+  operation: "set" | "add" | "subtract" | "multiply" | "hold";
   amount: number;
   resultingBalance: number;
 };
@@ -28,6 +28,7 @@ export type Scene = {
       eclipsePhase?: keyof typeof ECLIPSE_PHASES;
       illustration?: Illustration;
       balanceDependent?: boolean;
+      coinTemplate?: string;
       transactions?: CoinTransaction[];
       paperBridgePhase?: keyof typeof PAPER_BRIDGE_PHASES;
     };

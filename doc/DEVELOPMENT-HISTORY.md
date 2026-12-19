@@ -982,3 +982,35 @@ Local prototype/media.mjs checks each stream against the timeline. In prototype/
 - Updated README.md, AGENTS.md, the AI handover, status, decisions, roadmap, API, database and system guides. Added current references to the historical PRD and circuit pipeline without rewriting their original requirements.
 - Local and remote main matched ebdce16 before release preparation. Repeated typecheck, Studio and Remotion builds, the 64-test suite and the isolated Atlas planning and format checks with simulated Gemini. All passed. Checked internal documentation paths and anchors. No production workflow was exercised.
 - Next, confirm the deployed revision before testing the hosted Idea panel.
+
+## 19 December 2026 — Review fixes
+
+Updated lesson-motion.mjs, coin-ledger.ts and storyboard types and export checks for doubling, tripling and contradictory totals within a scene. Standalone balances can start a new scene. Updated atlas-renders.ts and browser-transfer.ts for upload acceptance, both Instagram stores, projects.ts, worker and panel for saved media IDs and retries, and home.html and my-videos.tsx for storage-neutral guidance. Extended lesson-motion, atlas-browser-queue and instagram-history tests. Windows Node 22.20 passed typecheck, app and video builds, 66 tests and local MongoDB planning and format checks with simulated Gemini. Instagram was simulated. No live publishing, hosted storage or end-to-end audiovisual review. Next, verify a hosted browser upload near expiry.
+
+## 19 December 2026 — Structured financial scenes and late Reel links
+
+Updated app/coin-ledger.ts, storyboard generation, types and render validation, prototype/lesson-motion.mjs, and the Instagram store, types and panel. Added regression cases in prototype/lesson-motion.test.mjs and prototype/instagram-history.test.mjs for negation, multiplication, contradictory results across scenes, template expansion, scoped revisions, stale labels, saved rows and delayed link recovery. Windows Node 22.20 passed typecheck, both builds, 67 tests and disposable local MongoDB checks. Gemini and Instagram were simulated. No live services or final narrated MP4 inspection. Next, export a structured coin lesson on hosted Studio and compare speech, captions and displayed counts.
+
+## 19 December 2026 — Financial plans across lesson titles and hidden posts
+
+Changed app/coin-ledger.ts, storyboard-generator.ts and storyboard-render.ts to apply the coin plan contract across lesson titles, check narration templates and reject missing steps after a structured opening. Physical bridge measurements stay separate. Updated instagram-store.ts, atlas-instagram.ts and instagram-worker.ts to cancel hidden retries and ignore stale claims. Extended prototype/lesson-motion.test.mjs, prototype/instagram-history.test.mjs and scripts/check-atlas-ideas.mjs.
+
+Windows Node 22.20 passed typecheck, production and video builds, 68 tests and a disposable local MongoDB check including hidden history. Simulated providers only. No hosted export, audiovisual inspection or live publishing. Next, export a Saving coins lesson on hosted Studio and compare its speech, captions and visuals with the transaction plan.
+
+## 19 December 2026 — V1 coin release checks
+
+Updated app/coin-ledger.ts, app/storyboard-generator.ts and prototype/lesson-motion.test.mjs. Scoped edits replay compatible legacy steps in a new board. Generation and revision both use expanded speech for duration. Context checks distinguish ordinary counts from asserted balance outcomes. Currency remains scheduled for v1.1.
+
+Windows Node 22.20 passed typecheck, production and video builds, 68 tests and disposable local MongoDB checks. A local Chrome and SQLite run used simulated Gemini and real Kokoro speech. The 1080 × 1920 MP4 ran 74.84 seconds. Verified refresh recovery, owner checks, matching stream and download, sampled speech and frames, and caption text across four scenes. Settled counts were 3, 6, 26 and 26. The final validation refinements passed the full suite after this export. No deployment or live external services. Free-form language checks cannot prove every possible statement correct. Next verify the hosted coin workflow with real Gemini.
+
+## 19 December 2026 — V1 narration and legacy explanation checks
+
+Updated prototype/lesson-motion.mjs, app/coin-ledger.ts and app/storyboard-generator.ts. Legacy conversions retain explanatory text around transaction ranges. Both template validation and legacy checks reject the reported no-change and empty-account contradictions while allowing instructional language. Extended prototype/lesson-motion.test.mjs for multiple operations, overlapping results, scoped revision and export validation.
+
+Windows Node 22.20 passed typecheck, builds, all 70 tests and isolated MongoDB checks. An isolated SQLite and Chrome run used simulated Gemini and real cached Kokoro speech. Verified refresh recovery, owner restrictions, stream and download consistency, and a 73.24-second 1080 × 1920 MP4 showing 4, 8, 26 and 26 coins. Sampled audio included the learning prompt and employer explanation. Caption text matched all four narration fields. Final legacy-only checks and purpose-clause refinements passed automated checks after the export started. No deployment or live external calls. Natural-language checks remain limited. Next, verify a real Gemini scoped edit and hosted export before release.
+
+## 19 December 2026 — Constrained coin narration
+
+Added app/coin-narration.ts and updated coin-ledger.ts, storyboard-generator.ts and storyboard-render.ts. Numerical scenes use approved prompts and teaching sentences. An opening transaction introduced by a scoped edit initializes later qualitative account scenes as holds. Legacy templates with unsupported commentary require revision. Added prototype/lesson-motion.test.mjs coverage for the reported prompts, unseen assertions, unchanged base versions and three to eight scenes.
+
+Windows Node 22.20 passed 71 tests, typechecking, production and video builds, and disposable MongoDB checks. An isolated Chrome and SQLite run used mock Gemini with real cached Kokoro speech. Verified a 76.31-second 1080 × 1920 MP4, owner access, refresh recovery, download and stream consistency, sampled audio, four caption sequences and frames showing 4, 8, 26 and 26 coins. The export used the catalog sentences inline. The final optional coinPrompt schema was tested with simulated generation. No deployment or live publishing. Next, check a scoped numerical revision and export with real Gemini in hosted Studio.

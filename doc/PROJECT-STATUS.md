@@ -1,6 +1,6 @@
 # TeachScene AI project status
 
-Reviewed 15 December 2026. Start with the [AI handover](AI-HANDOVER.md) for the user journey, implementation map and working agreements.
+Reviewed 19 December 2026. Local checks passed for title-independent coin plans, narration and export validation, Atlas upload acceptance, cancellation of hidden Reel link retries and Studio copy. All 71 tests passed. The first numeric edit now carries the opening balance forward. Local Chrome exported a 76.31-second coin lesson at 1080 × 1920 with simulated Gemini and real Kokoro speech. Scoped legacy edits preserving explanations, narration duration and balance commentary have regression coverage. Hosted verification remains open. Start with the [AI handover](AI-HANDOVER.md) for the user journey, implementation map and working agreements.
 
 ## Next task
 

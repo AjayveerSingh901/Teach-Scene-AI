@@ -74,8 +74,8 @@ export function atlasInstagram(client: MongoClient, db: Db, projects: Collection
   async function claimNext() {
     const now = Date.now();
     return await posts.findOneAndUpdate({
-      status: { $in: ["queued", "preparing", "processing", "publishing", "checking"] },
-      next_check_ms: { $ne: null, $lte: now },
+      status: { $in: ["queued", "preparing", "processing", "publishing", "checking", "published"] },
+      hidden: { $ne: 1 }, next_check_ms: { $ne: null, $lte: now },
       $or: [{ claim_token: null }, { claim_until_ms: { $lte: now } }],
     }, [{ $set: { claim_token: randomUUID(), claim_until_ms: now + 90_000, status: { $switch: {
       branches: [{ case: { $eq: ["$status", "queued"] }, then: "preparing" },
@@ -84,9 +84,9 @@ export function atlasInstagram(client: MongoClient, db: Db, projects: Collection
   }
 
   async function transition(row: InstagramPostRow, status: InstagramPostRow["status"], opts: InstagramTransition = {}) {
-    await posts.updateOne({ _id: row.id, claim_token: row.claim_token }, {
+    await posts.updateOne({ _id: row.id, claim_token: row.claim_token, hidden: { $ne: 1 } }, {
       ...(status === "failed" ? { $unset: { publishSlot: "" } } : {}), $set: {
-      status, active: status !== "failed" && status !== "published", container_id: opts.container ?? row.container_id, permalink: opts.url ?? row.permalink,
+      status, media_id: opts.mediaId ?? row.media_id ?? null, active: status !== "failed" && status !== "published", container_id: opts.container ?? row.container_id, permalink: opts.url ?? row.permalink,
       message: opts.message ?? null, status_checks: opts.checks ?? row.status_checks, next_check_ms: opts.next ?? null,
       last_check_ms: opts.checkedAt ?? row.last_check_ms, claim_token: null, claim_until_ms: null,
     } });
@@ -140,7 +140,7 @@ export function atlasInstagram(client: MongoClient, db: Db, projects: Collection
     latestPublished,
     removeHistory: async (id: string, owner: string, video: string) => (await posts.updateOne({
       _id: id, owner_id: owner, video_id: video, status: { $in: ["published", "failed"] },
-    }, { $set: { hidden: 1 } })).matchedCount === 1,
+    }, { $set: { hidden: 1, next_check_ms: null, claim_token: null, claim_until_ms: null } })).matchedCount === 1,
     posts: async (owner: string, video: string) => (await posts.find({ owner_id: owner, video_id: video, hidden: { $ne: 1 } }).sort({ created_at_ms: -1, _id: -1 }).limit(20).toArray()).map(publicPost),
     requestCheck: async (id: string, owner: string, video: string) => (await posts.updateOne({
       _id: id, owner_id: owner, video_id: video, status: "checking", next_check_ms: null,

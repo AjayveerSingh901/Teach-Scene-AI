@@ -18,7 +18,7 @@ interface Pending {
   attempt: number;
   directory: string;
   connected: () => boolean;
-  complete: () => void;
+  complete: () => void | Promise<boolean>;
   uploading: boolean;
   offset?: number;
   total?: number;
@@ -31,7 +31,7 @@ export function awaitingExport(job: RenderJob) {
 }
 
 // Atlas keeps only staged files and an upload callback while the browser encodes.
-export function registerUpload(directory: string, id: string, attempt: number, complete: () => void) {
+export function registerUpload(directory: string, id: string, attempt: number, complete: () => Promise<boolean>) {
   const task = { directory, attempt, uploading: false, connected: () => true, complete };
   pending.set(id, task);
   return () => { if (pending.get(id) === task) pending.delete(id); };
@@ -40,7 +40,7 @@ export function registerUpload(directory: string, id: string, attempt: number, c
 export function attachBrowser(child: ChildProcess, directory: string, id: string, attempt: number) {
   if (!browserExport) return false;
   const task = { directory, attempt, uploading: false, connected: () => child.connected,
-    complete: () => child.send({ browserComplete: true }, error => { if (error) child.kill(); }) };
+    complete: () => { child.send({ browserComplete: true }, error => { if (error) child.kill(); }); } };
   child.once("disconnect", () => {
     if (pending.get(id) === task) {
       pending.delete(id);
@@ -127,8 +127,8 @@ export async function browserTransfer(req: IncomingMessage, res: ServerResponse,
     if (!await stillActive() || pending.get(job.id) !== task || !task.connected()) return reject(409);
     await rename(path, join(directory, "rendering.mp4"));
     if (pending.get(job.id) !== task || !task.connected()) return reject(409);
+    if (await task.complete() === false) return reject(409);
     pending.delete(job.id);
-    task.complete();
     res.writeHead(202).end();
   } finally {
     if (!keep) {

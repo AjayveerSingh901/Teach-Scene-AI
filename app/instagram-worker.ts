@@ -22,6 +22,27 @@ export function startInstagramWorker(workspace: ReturnType<typeof openProjects> 
     const renders = workspace.renders;
     const entry = await renders.getVideo(row.video_id);
     const video = entry?.video;
+    // A link lookup must never re-enter the publication path.
+    if (row.status === "published") {
+      let url: string | null = null;
+      if (row.media_id && video && await workspace.owns(video.projectId, row.owner_id)) {
+        const connection = await store.getConnection(row.owner_id);
+        if (connection?.destination_id === row.destination_id && connection.expires_at_ms > Date.now()) {
+          try {
+            const token = provider.decrypt(connection.token_cipher, row.owner_id, row.destination_id);
+            const current = await store.getPost(row.id);
+            if (!current || current.hidden || current.claim_token !== row.claim_token) return;
+            url = await provider.permalink(row.media_id, token);
+          } catch { /* Retry transient failures without changing publication status. */ }
+        }
+      }
+      const checks = row.status_checks + 1;
+      await store.transition(row, "published", { url, checks,
+        next: !url && row.media_id ? Date.now() + instagramCheckInterval * Math.min(1440, 2 ** (checks - 1)) : undefined,
+        message: url ? undefined : "Published. The Reel link is temporarily unavailable.",
+      });
+      return;
+    }
     const checking = row.status === "checking";
 
     function checkLater(message?: string) {
@@ -89,8 +110,8 @@ export function startInstagramWorker(workspace: ReturnType<typeof openProjects> 
         if (!await store.commitPublication(row, connection.token_cipher)) return;
         committed = true;
         const published = await provider.publish(row.destination_id, token, row.container_id);
-        const url = await provider.permalink(published, token).catch(() => null);
-        await store.transition(row, "published", { url });
+        await store.transition(row, "published", { mediaId: published, checks: 0, next: Date.now(),
+          message: "Published. Retrieving the Reel link." });
       } else if (!checking && row.status_checks >= 4) {
         await store.transition(row, "failed", { message: "Instagram did not finish processing this video in time. Review and try again." });
       } else {

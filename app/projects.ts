@@ -8,7 +8,7 @@ import type { DraftWrite, ExplainerFormat, FormatPage, Project, ProjectDraft, Pr
 import { storyboardMigration, storyboardRevisionMigration, storyboardStore } from "./storyboard-store.js";
 
 import { planningMigration, planningStore } from "./planning-store.js";
-import { instagramHistoryMigration, instagramMigration, instagramStore } from "./instagram-store.js";
+import { instagramMediaMigration, instagramHistoryMigration, instagramMigration, instagramStore } from "./instagram-store.js";
 import { postCaptionClaimMigration, postDraftMigration, postDraftStore } from "./post-drafts.js";
 import { formatFromBoard } from "./teaching-format.js";
 import { StoryboardError } from "./storyboard-generator.js";
@@ -87,7 +87,7 @@ export function openProjects() {
       db.exec("ALTER TABLE projects ADD COLUMN deleted_at_ms INTEGER; PRAGMA user_version = 6;");
     }
     if (row && [0, 1, 2, 3, 4, 5, 6].includes(Number(row.user_version))) db.exec(renderRecoveryMigration);
-    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16 && row?.user_version !== 17 && row?.user_version !== 18 && row?.user_version !== 19 && row?.user_version !== 20) throw new Error("Unsupported TeachScene AI database version.");
+    else if (row?.user_version !== 7 && row?.user_version !== 8 && row?.user_version !== 9 && row?.user_version !== 10 && row?.user_version !== 11 && row?.user_version !== 12 && row?.user_version !== 13 && row?.user_version !== 14 && row?.user_version !== 15 && row?.user_version !== 16 && row?.user_version !== 17 && row?.user_version !== 18 && row?.user_version !== 19 && row?.user_version !== 20 && row?.user_version !== 21) throw new Error("Unsupported TeachScene AI database version.");
   });
 
   if (db.prepare("PRAGMA user_version").get()?.user_version === 7) {
@@ -144,6 +144,9 @@ export function openProjects() {
   }
   transaction(db, () => {
     if (db.prepare("PRAGMA user_version").get()?.user_version === 19) db.exec(instagramHistoryMigration);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 20) {
+      db.exec(instagramMediaMigration);
+    }
   });
   const instagram = instagramStore(db, operation => transaction(db, operation));
   const postDrafts = postDraftStore(db, operation => transaction(db, operation));

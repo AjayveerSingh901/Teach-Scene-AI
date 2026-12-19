@@ -1,9 +1,10 @@
-import { ledger } from "./coin-ledger.js";
-import { amountSignature, isSimulation, lessonFor, lessonPrompt, lessons, needsCustomAmounts, selectedShot } from "../prototype/lesson-motion.mjs";
+import { coinMarker, guidedTemplate, teachingPrompts } from "./coin-narration.js";
+import { legacyCoinPlan, hasCoinLedger, ledger, describeCoins, accountLabels } from "./coin-ledger.js";
+import { coinOperations, amountSignature, isSimulation, lessonFor, lessonPrompt, needsCustomAmounts, selectedShot } from "../prototype/lesson-motion.mjs";
 import { ECLIPSE_PHASES, isEclipsePhase } from "../prototype/eclipse-motion.mjs";
 import { BRAKING_PHASES, isBrakingPhase } from "../prototype/braking-motion.mjs";
 import { PAPER_BRIDGE_PHASES, isPaperBridgePhase } from "../prototype/paper-bridge-motion.mjs";
-import { fitGeneratedIllustration, stageStaticIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
+import { type IllustrationObject, fitGeneratedIllustration, stageStaticIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
 import { customVisualTypes, isCustomVisualType, occurrences, words } from "../prototype/timeline.mjs";
 import { gemini, ProviderHttpError } from "../prototype/gemini.mjs";
 import { checkStoryboardVisuals } from "./storyboard-render.js";
@@ -87,6 +88,12 @@ const illustrationSchema = {
     } },
   },
 };
+const coinStepsSchema = { type: "array", minItems: 0, maxItems: 8, items: {
+  type: "object", required: ["operation", "amount"], properties: {
+    operation: {type: "string", enum: ["set", "add", "subtract", "multiply", "hold"]}, amount: integer,
+  },
+} };
+const coinDirection = "For financial examples put all operations into coinSteps. For each nonempty plan use exactly {{coins}} as narration and an empty cue. The app supplies complete teaching sentences, arithmetic and timing for these scenes. Optionally select coinPrompt from its enum. Never write commentary around the marker. Use set for the opening or a restart. Use multiply with the factor. Keep a plan in every subsequent account scene, using hold with zero for no change. For unrelated scenes use empty coinSteps and normal narration.";
 const schema = {
   type: "object",
   required: ["scenes"],
@@ -115,6 +122,21 @@ function text(value: unknown, length: number, optional = false): string {
     throw new StoryboardError("INVALID_STORYBOARD", "A storyboard scene had missing or invalid text. Try generating it again.", true);
   }
   return value.trim();
+}
+
+function coinObjects(count: number) {
+  const columns = Math.min(7, count);
+  const objects: IllustrationObject[] = Array.from({length: count}, (_, i) => ({
+    shape: "coin" as const, color: "amber" as const, width: 10, height: 14,
+    x: 50 + 12 * (i % columns) - 6 * (columns - 1), y: count > 7 ? 38 + 24 * Math.floor(i / columns) : 50,
+    action: "reveal" as const, delay: Math.floor(i * 70 / count),
+  }));
+  if (count === 1) objects.push({shape: "rectangle", color: "gray", x: 50, y: 62, width: 30, height: 3, action: "still"});
+  return objects;
+}
+
+function checkDuration(duration: number) {
+  if (duration < 60_000 || duration > 120_000) throw new StoryboardDurationError(duration);
 }
 
 function buildContent(title: string, output: unknown): StoryboardContent {
@@ -186,9 +208,7 @@ function buildContent(title: string, output: unknown): StoryboardContent {
     };
   });
   const estimatedDurationMs = validated.reduce((sum, scene) => sum + scene.estimatedDurationMs, 0);
-  if (estimatedDurationMs < 60000 || estimatedDurationMs > 120000) {
-    throw new StoryboardDurationError(estimatedDurationMs);
-  }
+  checkDuration(estimatedDurationMs);
   return { title, estimatedDurationMs, scenes: validated };
 }
 
@@ -221,18 +241,13 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
   const scenes = rawScenes.map(record);
   const repaired = new Set<number>();
 
-  if (preserveCircuit && scenes.every(scene => scene.visualType === "circuit")) {
+  if (preserveCircuit && !hasCoinLedger(scenes) && scenes.every(scene => scene.visualType === "circuit")) {
     try {
       const content = buildContent(title, { scenes });
       if (checkStoryboardVisuals(content).input) return { content, repaired };
     } catch (error) {
       if (!(error instanceof StoryboardError) || error instanceof StoryboardDurationError) throw error;
     }
-  }
-
-  if (newStoryboard) {
-    const duration = scenes.reduce((sum, scene) => sum + Math.round(words(text(scene.narration, 1600)).length * 400), 0);
-    if (duration < 60_000 || duration > 120_000) throw new StoryboardDurationError(duration);
   }
 
   const mentionsBridge = /\bbridges?\b/i;
@@ -302,21 +317,74 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     });
   }
 
-  const quantitative = needsCustomAmounts(title, scenes);
-  const compound = lessonFor(title) === lessons.compound;
+  const financial = hasCoinLedger(scenes) || hasCoinLedger(previousScenes);
+  scenes.forEach((scene, i) => {
+    if (scene.coinPrompt !== undefined) {
+      if (typeof scene.coinPrompt !== "string" || !teachingPrompts.includes(scene.coinPrompt) ||
+          !Array.isArray(scene.coinSteps) || !scene.coinSteps.length || scene.narration !== coinMarker) invalidBalance(i + 1);
+      scenes[i] = {...scene, narration: coinMarker + " " + scene.coinPrompt};
+    }
+    if (!Array.isArray(scene.coinSteps) || scene.coinSteps.length) return;
+    // An explicitly qualitative plan cannot smuggle a transaction through prose.
+    if (financial && !scene.bridgeMeasurements && coinOperations(scene, true).length) invalidBalance(i + 1);
+    scenes[i] = {...scene, coinSteps: undefined};
+  });
+  const quantitative = needsCustomAmounts(title, scenes) || scenes.some(scene => scene.coinSteps !== undefined);
   function invalidBalance(scene: number): never {
     throw new StoryboardError("INVALID_STORYBOARD",
-      "Check the coin calculation in scene " + scene + ". Use whole coins and keep the balance at or above zero.", true);
+      "Check the coin calculation in scene " + scene + ". Use whole, nonnegative balances. Put all arithmetic in the transaction plan, including a hold for an unchanged balance.", true);
   }
-  const transactions = compound ? ledger(scenes, invalidBalance) : [];
-  const priorTransactions = compound ? ledger(previousScenes) : [];
-  const amountChange = compound ? scenes.findIndex((scene, i) =>
+  const priorTransactions = financial ? ledger(previousScenes) : [];
+  const firstPlan = scenes.findIndex(scene => scene.coinSteps !== undefined);
+  if (firstPlan >= 0) scenes.forEach((scene, index) => {
+    if (index <= firstPlan || scene !== previousScenes[index] || scene.coinSteps !== undefined ||
+        scene.bridgeMeasurements !== undefined) return;
+    const rows = priorTransactions[index];
+    if (!rows?.length) {
+      // An untouched qualitative scene has no transaction history to replay.
+      // Never turn an unparseable numerical operation into an implicit hold.
+      if (coinOperations(scene, true).length || scene.transactions !== undefined) invalidBalance(index + 1);
+      scenes[index] = {...scene, narration: coinMarker, coinSteps: [{operation:"hold", amount:0}], cue:""};
+      repaired.add(index);
+      return;
+    }
+    const migrated = legacyCoinPlan(String(scene.narration), rows);
+    if (!migrated) invalidBalance(index + 1);
+    scenes[index] = {...scene, ...migrated};
+    repaired.add(index);
+  });
+  const transactions = financial ? ledger(scenes, invalidBalance) : [];
+  const templates = new Map<number, string>();
+  if (financial) scenes.forEach((scene, index) => {
+    if (scene.coinSteps === undefined) return;
+    let template = String(scene.narration).trim();
+    if (template === coinMarker || teachingPrompts.some(prompt => template === coinMarker + " " + prompt)) {
+      const spokenWords = words(describeCoins(template, transactions[index])).length;
+      const guide = guidedTemplate(transactions[index].at(-1)!.operation, index, scenes.length, spokenWords);
+      template += guide.slice(coinMarker.length);
+    }
+    templates.set(index, template);
+    scenes[index] = {...scene, narration: describeCoins(template, transactions[index])};
+  });
+  // Reject out-of-range scripts before requesting drawings, using the same
+  // expanded narration and timing as the final board.
+  checkDuration(scenes.reduce((total, scene) =>
+    total + Math.round(words(text(scene.narration, 1600)).length * 60000 / 150), 0));
+  const amountChange = financial ? scenes.findIndex((scene, i) =>
     previousScenes[i] && (JSON.stringify(transactions[i]) !== JSON.stringify(priorTransactions[i]) ||
       amountSignature(scene) !== amountSignature(previousScenes[i]))) : -1;
-  const balanceContext = compound && (quantitative || amountChange >= 0)
+  const balanceContext = financial && (quantitative || amountChange >= 0)
     ? scenes.map((scene, index) => ({ title: scene.title, narration: scene.narration, transactions: transactions[index] })) : undefined;
   const accounts = new Set<number>();
   scenes.forEach((scene, index) => {
+    if (financial && previousScenes[index] &&
+        JSON.stringify(previousScenes[index].transactions ?? []) !== JSON.stringify(transactions[index])) repaired.add(index);
+    const structured = templates.has(index);
+    if (structured) {
+      if (scene.bridgeMeasurements !== undefined) invalidBalance(index + 1);
+      scene = {...scene, visualType: "illustrated"};
+      scenes[index] = scene;
+    }
     // A bridge mentioned in passing does not override the selected shot.
     // Measurement diagrams have already been resolved above.
     if (scene.bridgeMeasurements !== undefined ||
@@ -329,10 +397,15 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     const account = previous?.balanceDependent && previous.visualType === "diagram";
     if (count !== undefined && (count === 0 || count > 14 || (account && scene.visualType === "diagram"))) {
       accounts.add(index);
-      const labels = ["Account balance", count + (count === 1 ? " coin" : " coins")];
+      const labels = accountLabels(count);
       scenes[index] = { ...scene, visualType: "diagram", illustration: undefined, labels,
         motion: "Fade in the diagram." };
       if (JSON.stringify(previous?.labels) !== JSON.stringify(labels)) repaired.add(index);
+      return;
+    }
+    if (structured && count !== undefined) {
+      scenes[index] = {...scene, labels: undefined, illustration: {style: "studio", objects: coinObjects(count)},
+        motion: count === 1 ? "Reveal one coin." : "Reveal " + count + " coins in sequence."};
       return;
     }
     if (account && count === undefined && scene.visualType === "diagram") {
@@ -446,25 +519,22 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     return { ...scene, visualType: "diagram", motion: "Fade in the diagram.", labels: usefulLabels(scene.labels), cue, mode: undefined };
   });
   const content = buildContent(title, { scenes: safeScenes });
-  if (compound) content.scenes.forEach((scene, index) => {
+  if (financial) content.scenes.forEach((scene, index) => {
     const params = scene.visual.parameters;
     if (accounts.has(index)) params.balanceDependent = true;
     const entries = transactions[index];
     if (entries.length) {
       params.transactions = entries;
+      if (templates.has(index)) {
+        params.coinTemplate = templates.get(index);
+        params.balanceDependent = true;
+      }
       const count = entries.at(-1)!.resultingBalance;
       const drawing = params.illustration;
       if (drawing && !isSimulation(drawing) && drawing.objects.some(item => item.shape === "coin") &&
           drawing.objects.filter(item => item.shape === "coin").length !== count) {
         // Never trust a generated stack that contradicts the approved arithmetic.
-        const columns = Math.min(7, count);
-        const objects: typeof drawing.objects = Array.from({length: count}, (_, i) => ({
-          shape: "coin" as const, color: "amber" as const, width: 10, height: 14,
-          x: 50 + 12 * (i % columns) - 6 * (columns - 1), y: count > 7 ? 38 + 24 * Math.floor(i / columns) : 50,
-          action: "reveal" as const, delay: Math.floor(i * 70 / count),
-        }));
-        if (count === 1) objects.push({shape: "rectangle", color: "gray", x: 50, y: 62, width: 30, height: 3, action: "still"});
-        params.illustration = {...drawing, objects};
+        params.illustration = {...drawing, objects: coinObjects(count)};
         params.description = count === 1 ? "Reveal one coin." : "Reveal " + count + " coins in sequence.";
         for (const cue of scene.cues) cue.action = params.description;
         repaired.add(index);
@@ -582,6 +652,7 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
     "A nonempty cue must be a phrase appearing verbatim exactly once in the associated narration. Use an empty cue when no precise synchronization is needed.",
     "Use an empty reviewNote for a clear source; otherwise flag conflicting source facts or missing material numbers for review. Do not invent chart values.",
     lessonPrompt(draft.title),
+    coinDirection,
     format ? "Follow the supplied teaching beats in order, one scene per beat. Use only the new idea for subject matter." : "",
   ];
   const input = JSON.stringify({ ...idea, ...(format ? { teachingBeats: format.beats } : {}) });
@@ -592,8 +663,9 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
   const generationSchema = { ...schema, properties: { scenes: {
     ...sceneArray,
     ...(sceneCount ? { minItems: sceneCount, maxItems: sceneCount } : {}),
-    items: { ...items, required: lesson ? [...items.required, "shot"] : items.required,
+    items: { ...items, required: [...items.required, "coinSteps", ...(lesson ? ["shot"] : [])],
       properties: { ...items.properties, illustration: undefined,
+        coinSteps: coinStepsSchema, coinPrompt: { ...string, enum: teachingPrompts },
         shot: lesson ? { ...string, enum: [...Object.keys(lesson.actions), "custom"] } : undefined } },
   } } };
   const jobSignal = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
@@ -629,7 +701,8 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
 function sceneInput(scene: Scene) {
   return {
     title: scene.title,
-    narration: scene.narration,
+    narration: scene.visual.parameters.coinTemplate ?? scene.narration,
+    coinSteps: scene.visual.parameters.coinTemplate ? scene.visual.parameters.transactions?.map(({operation, amount}) => ({operation, amount})) : undefined,
     visualType: scene.visual.type,
     motion: scene.visual.parameters.description,
     mode: scene.visual.parameters.mode,
@@ -671,6 +744,7 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
     illustrationDirection,
     "For process or diagram scenes, when changing motion, start it with a supported direction: Highlight, Fade in, Fade out, Slide in from the left, Pulse, Grow, Trace, or Hold still. For Highlight, name the exact visible label or water-cycle element.",
     "Omit labels to keep existing non-measurement labels. Return an empty labels array to remove them, or two to four short labels to replace them. Update any bridge measurement facts in the narration.",
+    coinDirection,
     "Keep overall narration between 150 and 300 spoken words. A nonempty cue must match exactly one spoken phrase in that scene. Leave reviewNote empty unless an unresolved source conflict remains. Do not use reviewNote to describe changes you made.",
     JSON.stringify({ instruction, targetSceneId, savedIdea: idea, teachingBeats: format?.beats, storyboard: source }),
   ].join("\n");
@@ -680,7 +754,9 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
   const lesson = lessonFor(base.title);
   const revisionSchema = { ...schema, properties: { scenes: {
     ...sceneArray, minItems: count, maxItems: count,
-    items: { ...items, properties: { ...items.properties,
+    items: { ...items, required: [...items.required, "coinSteps"],
+      properties: { ...items.properties,
+      coinSteps: coinStepsSchema, coinPrompt: { ...string, enum: teachingPrompts },
       shot: lesson ? { ...string, enum: [...Object.keys(lesson.actions), "custom"] } : undefined,
       visualType: { ...string, enum: preserveCircuit ? [...customVisualTypes, "circuit"] : customVisualTypes },
       labels: { ...items.properties.labels, minItems: 0 },
@@ -738,5 +814,8 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
   if (scenes.every((scene, i) => JSON.stringify(scene) === JSON.stringify(base.scenes[i]))) {
     throw new StoryboardError("NO_STORYBOARD_CHANGES", "No storyboard changes were produced. Try a more specific request.");
   }
-  return { ...content, scenes };
+  const result = { ...content, scenes };
+  const failure = checkStoryboardVisuals(result).failure;
+  if (failure) throw new StoryboardError("INVALID_STORYBOARD", failure.message, true);
+  return result;
 }

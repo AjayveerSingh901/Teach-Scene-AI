@@ -268,7 +268,7 @@ export function MyVideos() {
     <dialog ref={deleteDialog} className="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"
       onClose={() => { if (!deleteDialog.current?.open) setDeleteTarget(null); }} onCancel={event => { if (deletingNow.current) event.preventDefault(); }}>
       <h2 id="delete-title">Delete project?</h2>
-      <p id="delete-description">Remove <strong>{deleteTarget?.title}</strong> and its video versions from My Videos. Its files stay on this computer.</p>
+      <p id="delete-description">Remove <strong>{deleteTarget?.title}</strong> and its video versions from My Videos. The stored video files will be kept.</p>
       {deleteError && <p className="notice" role="alert">{deleteError}</p>}
       <div className="form-actions">
         <button type="button" className="button" autoFocus disabled={deleting} onClick={() => deleteDialog.current?.close()}>Cancel</button>

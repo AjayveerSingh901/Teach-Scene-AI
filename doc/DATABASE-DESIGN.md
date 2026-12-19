@@ -453,3 +453,7 @@ Validate this reference SQL with SQLite before using it for migrations. Run appl
 | Backup restore and later MongoDB cutover | Stable references, job status and verified output checks pass before processing resumes. |
 
 The UI design in Stitch can use these states for loading, conflicts, progress, retry, and media-ready screens. The API design remains the browser contract for the implementation.
+
+## Reel link recovery and upload leases (19 December 2026)
+
+SQLite v21 adds nullable instagram_posts.media_id. Atlas stores the same field. A visible published row with next_check_ms scheduled performs only a permalink lookup. Hiding history clears next_check_ms, claim_token and claim_until_ms. Hidden rows remain in duplicate and repost checks but are excluded from claims and late worker updates. Failures back off from one minute to one day. Rows without a returned media ID cannot use this recovery path. Atlas acknowledges the last browser chunk only after the active attempt enters verifying with a renewed lease. The worker renews waiting verification leases while busy.

@@ -2,6 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { InstagramConnection, InstagramPost, InstagramSharing } from "./instagram-types.js";
 import { errorMessage, readApi } from "./studio-api.js";
 
+export function linkPollDelay(posts: InstagramPost[], now = Date.now()) {
+  const next = Math.min(...posts.map(post => post.status === "published"
+    ? post.linkRetryAt ?? Infinity : post.status === "failed" ? Infinity : now));
+  return Number.isFinite(next) ? Math.max(5000, Math.min(300000, next - now + 2000)) : undefined;
+}
+
 const instagramStatusText: Record<InstagramPost["status"], string> = {
   queued: "Queued", preparing: "Preparing video", processing: "Waiting for Instagram",
   publishing: "Publishing", checking: "Checking status", published: "Published", failed: "Action needed",
@@ -57,9 +63,8 @@ export function InstagramPanel({ videoUrl, caption, ready, returnStatus, editCap
         if (controller.signal.aborted) return;
         setSharing(result);
         setLoadError("");
-        if (result.posts.some(post => post.status !== "published" && post.status !== "failed")) {
-          timer = window.setTimeout(poll, 5000);
-        }
+        const delay = linkPollDelay(result.posts);
+        if (delay !== undefined) timer = window.setTimeout(poll, delay);
       } catch (cause) {
         if (!controller.signal.aborted) setLoadError(errorMessage(cause));
       }

@@ -176,11 +176,145 @@ test('generated lesson shots survive approval, scoped revision and custom replac
     if (drawings) replies.push(drawings);
     return generateStoryboard(finance,'mock',signal);
   }
+  for (const [verb,n] of [['doubles',6],['triples',9]]) {
+    const multiplied=await example(['Start with three coins.','The balance '+verb+'.','Keep this balance.','Watch the account.'],
+      [stack(3),stack(3),stack(3),stack(3)]);
+    assert.deepEqual(counts(multiplied),[3,n,n,n]);
+    assert.equal(multiplied.scenes[1].visual.parameters.transactions[0].operation,'multiply');
+  }
+  await assert.rejects(example(['Start with three coins.','Earn two coins. The balance is now seven coins.',
+    'Keep this balance.','Watch the account.']),/coin calculation in scene 2/);
+  for (const [words,n] of [['The balance now doubles.',6],['Do not double the balance.',3]]) {
+    const board=await example(['Start with three coins.',words,'Keep this balance.','Watch the account.'],
+      [stack(3),stack(6),stack(6),stack(6)]);
+    assert.deepEqual(counts(board),[3,n,n,n]);
+  }
+  await assert.rejects(example(['Start with three coins.','The balance doubles to seven coins.',
+    'Keep this balance.','Watch the account.']),/coin calculation in scene 2/);
+  await assert.rejects(example(['Start with three coins.','Earn two coins.',
+    'Your balance is now seven coins.','Watch the account.']),/coin calculation in scene 3/);
+  const plan=qualitative.map((scene,i)=>({...scene,narration:'{{coins}} '+scene.narration.replace('Watch the balance grow.', 'Watch the account closely.'),
+    coinSteps:[{operation:['set','multiply','add','hold'][i],amount:[3,2,20,0][i]}]}));
+  replies.push(plan.with(1,{...plan[1],coinSteps:[],narration:'Earn two coins. '+qualitative[1].narration}));
+  await assert.rejects(generateStoryboard(finance,'mock',signal),/coin calculation in scene 2/);
+  replies.push(plan);
+  const planned=await generateStoryboard(finance,'mock',signal);
+  const before=structuredClone(balance);
+  replies.push([{...plan[0],shot:'custom',narration:'{{coins}}',cue:'',coinSteps:[{operation:'set',amount:4}]}]);
+  const introduced=await reviseStoryboard(balance,finance,'Start with four coins',balance.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(introduced),[4,4,4,4]);
+  assert.deepEqual(introduced.scenes.map(s=>s.visual.parameters.transactions[0].operation),['set','hold','hold','hold']);
+  assert.deepEqual(balance,before);
+  const savings={title:'Saving coins',explanation:''};
+  const savingPlan=plan.map(scene=>({...scene,shot:'custom'}));
+  replies.push(savingPlan);
+  const other=await generateStoryboard(savings,'mock',signal);
+  assert.equal(checkStoryboardRender(other).input.scenes[1].illustration.objects.length,6);
+  for (let count=3;count<=8;count++){
+    const guided=Array.from({length:count},(_,i)=>({...savingPlan[i%4],narration:'{{coins}}',cue:'',
+      coinSteps:[i===0?{operation:'set',amount:4}:{operation:'hold',amount:0}],
+      ...(i===0 ? {coinPrompt:'Learn how to save more money.'}:i===1?{coinPrompt:'Find out how to save more coins.'}:{})}));
+    replies.push(guided);
+    const draft=await generateStoryboard(savings,'mock',signal);
+    assert.deepEqual(counts(draft),Array(count).fill(4));
+    assert.ok(draft.scenes[0].narration.includes(guided[0].coinPrompt));
+    assert.ok(draft.scenes[1].narration.includes(guided[1].coinPrompt));
+    assert.ok(draft.estimatedDurationMs>=60000 && draft.estimatedDurationMs<=120000);
+  }
+  replies.push(savingPlan.with(1,{...savingPlan[1],narration:'{{coins}}',coinPrompt:'Anything goes.'}));
+  await assert.rejects(generateStoryboard(savings,'mock',signal),/coin calculation in scene 2/);
+  const wrong=structuredClone(other);
+  wrong.scenes[1].visual.parameters.illustration=stack(4).illustration;
+  assert.ok(checkStoryboardRender(wrong).failure);
+  replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount:4}]}]);
+  const changedSavings=await reviseStoryboard(other,savings,'Start with four coins',other.scenes[0].id,'mock',signal);
+  assert.equal(checkStoryboardRender(changedSavings).input.scenes[1].illustration.objects.length,8);
+  for(const line of ['Now multiply the balance by two.','We double it now.','Multiply by three.']){
+    replies.push(savingPlan.with(1,{...savingPlan[1],coinSteps:[],narration:line+' '+qualitative[1].narration}));
+    await assert.rejects(generateStoryboard(savings,'mock',signal),/coin calculation in scene 2/);
+  }
+  for(const line of ['Three times two equals seven.','That leaves seven in the account.',
+    'You have just as many coins as before.','You have run out of coins.','You have exactly what you started with.',
+    'The balance did not change.',"The balance didn't change.",'You now have nothing.',
+    'The balance has stayed the same.','The balance is the same as before.',
+    'Learn more about why the balance fell.','The account is now empty.','You have fewer coins than before.','Your balance has fallen.',
+    'Do not double the balance.','The balance will triple.','The balance should stay the same.']){
+    replies.push(savingPlan.with(1,{...savingPlan[1],narration:savingPlan[1].narration+' '+line}));
+    await assert.rejects(generateStoryboard(savings,'mock',signal),/coin calculation in scene 2/);
+    const tampered=structuredClone(other);
+    tampered.scenes[1].visual.parameters.coinTemplate+=' '+line;
+    tampered.scenes[1].narration+=' '+line;
+    assert.ok(checkStoryboardRender(tampered).failure);
+  }
+  replies.push(qualitative.map((scene,i)=>({...scene,shot:'custom',
+    narration:['Start with three coins.','The balance doubles.','Keep this balance.','Watch the account.'][i]+' '+scene.narration})),
+    [stack(3),stack(4),stack(4),stack(4)]);
+  const imported=await generateStoryboard(savings,'mock',signal);
+  assert.deepEqual(counts(imported),[3,6,6,6]);
+  const original=structuredClone(imported);
+  replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount:4}]}]);
+  const upgraded=await reviseStoryboard(imported,savings,'Start with four coins',imported.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(upgraded),[4,8,8,8]);
+  assert.deepEqual(imported,original);
+  assert.ok(upgraded.scenes.every(s=>s.visual.parameters.coinTemplate));
+  assert.match(upgraded.scenes[1].narration,/Multiply the balance by 2.*8 coins/);
+  assert.match(upgraded.scenes[2].narration,/Keep this balance/);
+  const explainedLegacy=structuredClone(original);
+  explainedLegacy.scenes[1].narration=explainedLegacy.scenes[1].narration.replace(
+    'The balance doubles.', 'The balance doubles because your employer matches your savings.');
+  const snapshot=structuredClone(explainedLegacy);
+  assert.ok(checkStoryboardRender(snapshot).input);
+  replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount:4}]}]);
+  const preserved=await reviseStoryboard(explainedLegacy,savings,'Start with four coins',explainedLegacy.scenes[0].id,'mock',signal);
+  const spoken=checkStoryboardRender(preserved).input.scenes[1].narration;
+  assert.match(spoken,/8 coins because your employer matches your savings\. Watch/);
+  assert.deepEqual(explainedLegacy,snapshot);
+  assert.deepEqual(counts(preserved),[4,8,8,8]);
+  const oldCopy=structuredClone(original);
+  for(const scene of oldCopy.scenes) delete scene.visual.parameters.transactions;
+  replies.push([{...savingPlan[0],coinSteps:[{operation:'set',amount:5}]}]);
+  const migrated=await reviseStoryboard(oldCopy,savings,'Start with five coins',oldCopy.scenes[0].id,'mock',signal);
+  assert.deepEqual(counts(migrated),[5,10,10,10]);
+  assert.ok(oldCopy.scenes.every(scene=>!scene.visual.parameters.transactions));
+  const shorter=savingPlan.map(s=>({...s,narration:'{{coins}} Watch the account closely. '+
+    'Keeping interest invested increases the balance that earns future interest. '.repeat(3)}));
+  replies.push(shorter,shorter);
+  const generatedShort=await generateStoryboard(savings,'mock',signal);
+  const revisedShort=await reviseStoryboard(other,savings,'Shorten',undefined,'mock',signal);
+  assert.equal(generatedShort.estimatedDurationMs,66400);
+  assert.equal(generatedShort.estimatedDurationMs,revisedShort.estimatedDurationMs);
+  assert.deepEqual(checkStoryboardRender(generatedShort).input,checkStoryboardRender(revisedShort).input);
+  const neutral='Learn more about saving money. One important idea is patience. Two friends save for 3 years. One useful step is to check your balance. ';
+  replies.push(savingPlan.with(1,{...savingPlan[1],narration:neutral+savingPlan[1].narration}));
+  const explained=await generateStoryboard(savings,'mock',signal);
+  assert.ok(checkStoryboardRender(explained).input.scenes[1].narration.startsWith(neutral));
+  const output=checkStoryboardRender(planned).input.scenes;
+  assert.equal(output[1].illustration.objects.length,6);
+  assert.match(output[1].narration,/Multiply the balance by 2. The balance is now 6 coins/);
+  assert.deepEqual(output[2].labels,['Account balance','26 coins']);
+  for(const change of [
+    s=>s.visual.parameters.labels[1]='27 coins',
+    s=>s.visual.parameters.transactions[0].resultingBalance=27,
+    s=>s.narration=s.narration.replace('26 coins','27 coins'),
+  ]){
+    const copy=structuredClone(planned);
+    change(copy.scenes[2]);
+    assert.ok(checkStoryboardRender(copy).failure);
+  }
+  replies.push([{...plan[0],coinSteps:[{operation:'set',amount:4}]}]);
+  const replanned=await reviseStoryboard(planned,finance,'Start with four coins',planned.scenes[0].id,'mock',signal);
+  const revisedInput=checkStoryboardRender(replanned).input.scenes;
+  assert.equal(revisedInput[1].illustration.objects.length,8);
+  assert.deepEqual(revisedInput[3].labels,['Account balance','28 coins']);
+  assert.match(revisedInput[3].narration,/28 coins/);
   const stated=await example(['Start with three coins.','Your balance is now six coins.',
     'Keep this balance.','Watch the account.'],[stack(3),stack(4),stack(4),stack(5)]);
   assert.deepEqual(counts(stated),[3,6,6,6]);
   const large=await example(['Start with twenty five coins.','Deposit twenty-five coins.',
-    'Your balance is now one hundred and twenty coins.','Deposit one thousand coins.']);
+    'Start with one hundred and twenty coins.','Deposit one thousand coins.']);
+  const staleAccount=structuredClone(large);
+  staleAccount.scenes[1].narration=staleAccount.scenes[1].narration.replace('Deposit twenty-five coins','The balance triples');
+  assert.ok(checkStoryboardRender(staleAccount).failure);
   const balances=board=>checkStoryboardRender(board).input.scenes.map(s=>s.labels);
   assert.deepEqual(balances(large),[25,50,120,1120].map(n=>['Account balance',n+' coins']));
   assert.ok(large.scenes.every(scene=>scene.visual.type==='diagram' && !scene.visual.parameters.illustration));
@@ -203,7 +337,7 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   assert.deepEqual(counts(revised),[3,5,5,5]);
   assert.deepEqual(counts(stated),[3,6,6,6]);
   const later=await example(['What is saving?','Deposit three coins.','Deposit two coins.',
-    'Your balance is now 7 coins. Remove one coin.'],[drawing,stack(4),stack(4),stack(4)]);
+    'Start with 7 coins. Remove one coin.'],[drawing,stack(4),stack(4),stack(4)]);
   assert.equal(later.scenes[0].visual.parameters.transactions,undefined);
   assert.deepEqual(counts(later).slice(1),[3,5,6]);
   assert.deepEqual(later.scenes.slice(1).flatMap(s=>s.visual.parameters.transactions.map(t=>t.resultingBalance)),[3,5,7,6]);
@@ -266,5 +400,66 @@ test('financial quantities exclude ordinary counts and time references',()=>{
   }
   for(const text of ['Ten original coins earn one additional coin.', 'Deposit $600.', 'A rate of five percent.', '3 coins', 'The balance grows to 120.', 'Earn 2.5% annually.']) {
     assert.equal(detects(text),true,text);
+  }
+});
+
+test('financial plans survive a bridge measurement without treating physical loads as money',async()=>{
+  const {outputFiles}=await build({entryPoints:['app/coin-ledger.ts'],format:'esm',platform:'node',bundle:true,write:false});
+  const {ledger,hasCoinLedger}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  const bridge={narration:'Add seven coins to the flat bridge.',bridgeMeasurements:[{kind:'load'}]};
+  assert.equal(hasCoinLedger([bridge]),false);
+  assert.equal(hasCoinLedger([{narration:'Count the three coins on the table.'}]),false);
+  const plan=[
+    {narration:'{{coins}}',coinSteps:[{operation:'set',amount:3}]},
+    bridge,
+    {narration:'{{coins}}',coinSteps:[{operation:'multiply',amount:2}]},
+  ];
+  assert.equal(hasCoinLedger(plan),true);
+  const reject=i=>assert.fail('unexpected rejection in scene '+i);
+  const rows=ledger(plan,reject);
+  assert.deepEqual(rows[1],[]);
+  assert.equal(rows[2][0].resultingBalance,6);
+  assert.throws(()=>ledger(plan.with(1,{narration:'Multiply by three.'}),reject),/scene 2/);
+});
+
+test('legacy transaction ranges preserve reasons and order through recalculation',async()=>{
+  const {outputFiles}=await build({entryPoints:['app/coin-ledger.ts'],format:'esm',platform:'node',bundle:true,write:false});
+  const {ledger,legacyCoinPlan,describeCoins}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  const reject=i=>assert.fail('invalid scene '+i);
+  const initial={narration:'Start with three coins.'};
+  const narration='The balance doubles to six coins because your employer matches your savings. Add two coins for gardening.';
+  const rows=ledger([initial,{narration}],reject);
+  const upgraded=legacyCoinPlan(narration,rows[1]);
+  const updated=ledger([{narration:'{{coins}}',coinSteps:[{operation:'set',amount:4}]},upgraded],reject);
+  assert.deepEqual(updated[1].map(step=>step.resultingBalance),[8,10]);
+  assert.equal(describeCoins(upgraded.narration,updated[1]),
+    'Multiply the balance by 2. The balance is now 8 coins because your employer matches your savings. Add 2 coins for gardening. The balance is now 10 coins.');
+  assert.throws(()=>ledger([initial,{narration:'The balance doubles. You now have nothing.'}],reject),/scene 2/);
+});
+
+test('teaching prompts cannot hide a second balance assertion',async()=>{
+  const {outputFiles}=await build({entryPoints:['app/coin-ledger.ts'],format:'esm',platform:'node',bundle:true,write:false});
+  const {ledger}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  const check=line=>ledger([{narration:'{{coins}} '+line,coinSteps:[{operation:'set',amount:8}]}],()=>assert.fail('invalid'));
+  for(const line of ['Learn how to save more money.','Find out how to save more coins.','Learn more about saving money.','Read more about your savings.','Find out more about coins.']){
+    assert.equal(check(line)[0][0].resultingBalance,8);
+  }
+  for(const line of ['Learn more about why the balance did not change.','You now have nothing.',
+    'The balance remained the same.','Learn more about saving money. The account is empty.']){
+    assert.throws(()=>check(line),/invalid/);
+  }
+});
+
+test('constrained coin templates reject arbitrary prose even when it contains no financial keywords', async()=>{
+  const {outputFiles}=await build({entryPoints:['app/coin-narration.ts'],format:'esm',platform:'node',bundle:true,write:false});
+  const {allowedTemplate,guidedTemplate,teachingPrompts}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  for(const operation of ['set','add','subtract','multiply','hold']){
+    const steps=[{operation,amount:operation==='hold'?0:2}];
+    const template=guidedTemplate(operation,1,4,8);
+    assert.ok(allowedTemplate(template,steps));
+    for(const prompt of teachingPrompts) assert.ok(allowedTemplate(template+' '+prompt,steps));
+    for(const extra of ['The jar is bare.','Everything disappeared.','Invented prose.','You have run out of coins.']){
+      assert.equal(allowedTemplate(template+' '+extra,steps),false);
+    }
   }
 });
