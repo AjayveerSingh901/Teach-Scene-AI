@@ -49,6 +49,10 @@ const review = [
   "Try the same method with a different starting amount."
 ];
 export const teachingPrompts = [
+  "Your savings can help you reach your goals.", "Add a note to your journal.",
+  "Saving more money can help with a future trip.", "Check your balance regularly.",
+  "Long term goals help you decide when to save for a trip.", "Keep the balance.",
+  "Saving more money helps you reach your goal.",
   "Learn how to save more money.", "Find out how to save more coins.",
   "Learn more about saving money.", "Read more about your savings.", "Find out more about coins.",
   "One important idea is patience.", "One useful step is to check your balance.",
@@ -65,6 +69,9 @@ export function allowedTemplate(text: string, steps: Pick<CoinTransaction,"opera
   for (const step of steps) {
     if (!step || !Object.hasOwn(guidance, step.operation)) return false;
     for (const sentence of guidance[step.operation]) allowed.add(sentence);
+    // Preserve an explicit matching-gift example without inventing a gift
+    // when generating guidance for an unrelated multiplication.
+    if (step.operation === "multiply" && step.amount === 2) allowed.add("Record the gift in your notebook.");
   }
   return parts.every((part, i) => {
     const step = steps[i-1];
@@ -74,7 +81,7 @@ export function allowedTemplate(text: string, steps: Pick<CoinTransaction,"opera
       const phrase = line.trim();
       if (!phrase || allowed.has(phrase + ".")) return true;
       if (j !== 0 || !step) return false;
-      if (phrase === "because your employer matches your savings")
+      if (phrase === "because your employer matches your savings" || phrase === "because your parents match your savings")
         return step.operation === "multiply" && step.amount === 2;
       return phrase === "for gardening" && step.operation === "add";
     });

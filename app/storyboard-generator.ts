@@ -319,6 +319,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
 
   const financial = hasCoinLedger(scenes) || hasCoinLedger(previousScenes);
   scenes.forEach((scene, i) => {
+    if (scene.coinSource !== undefined && scene !== previousScenes[i]) invalidBalance(i + 1);
     if (scene.coinPrompt !== undefined) {
       if (typeof scene.coinPrompt !== "string" || !teachingPrompts.includes(scene.coinPrompt) ||
           !Array.isArray(scene.coinSteps) || !scene.coinSteps.length || scene.narration !== coinMarker) invalidBalance(i + 1);
@@ -337,7 +338,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
   // Never accept migration metadata from a generated scene or revision patch.
   const sources = scenes.map((scene, i) => scene === previousScenes[i]
     ? scene.coinSource as { narration: string; startingBalance: number } | undefined : undefined);
-  const priorTransactions = financial ? ledger(previousScenes) : [];
+  const priorTransactions = financial ? ledger(previousScenes, undefined, () => {}) : [];
   const firstPlan = scenes.findIndex(scene => scene.coinSteps !== undefined);
   if (firstPlan >= 0) scenes.forEach((scene, index) => {
     if (index <= firstPlan || scene !== previousScenes[index] || scene.coinSteps !== undefined ||
@@ -355,7 +356,9 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     scenes[index] = {...scene, ...migrated};
     repaired.add(index);
   });
-  const transactions = financial ? ledger(scenes.map((scene, i) => ({...scene, coinSource: sources[i]})), invalidBalance) : [];
+  const needsCoinReview = new Set<number>();
+  const transactions = financial ? ledger(scenes.map((scene, i) => ({...scene, coinSource: sources[i]})), invalidBalance,
+    number => needsCoinReview.add(number - 1)) : [];
   const templates = new Map<number, string>();
   if (financial) scenes.forEach((scene, index) => {
     if (scene.coinSteps === undefined) return;
@@ -522,6 +525,13 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
   });
   const content = buildContent(title, { scenes: safeScenes });
   if (financial) content.scenes.forEach((scene, index) => {
+    if (needsCoinReview.has(index)) {
+      repaired.add(index);
+      scene.reviewFlags.push({
+        code: "COIN_NARRATION_REVIEW", blocking: true,
+        message: "Review the original wording in this scene. Revise it with a coin transaction and a supported teaching prompt before approving the video.",
+      });
+    }
     const params = scene.visual.parameters;
     if (accounts.has(index)) params.balanceDependent = true;
     const entries = transactions[index];
@@ -590,7 +600,7 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
     });
   }
 
-  const result = checkStoryboardVisuals(content);
+  const result = checkStoryboardVisuals(content, true);
   if (result.failure) throw new StoryboardError("INVALID_STORYBOARD", result.failure.message, true);
   return { content, repaired };
 }
@@ -820,7 +830,7 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
     throw new StoryboardError("NO_STORYBOARD_CHANGES", "No storyboard changes were produced. Try a more specific request.");
   }
   const result = { ...content, scenes };
-  const failure = checkStoryboardVisuals(result).failure;
+  const failure = checkStoryboardVisuals(result, true).failure;
   if (failure) throw new StoryboardError("INVALID_STORYBOARD", failure.message, true);
   return result;
 }

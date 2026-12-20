@@ -209,6 +209,55 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   assert.deepEqual(introduced.scenes.map(s=>s.visual.parameters.transactions[0].operation),['set','hold','hold','hold']);
   assert.deepEqual(withGoal,before);
   assert.ok(checkStoryboardRender(introduced).input.scenes[2].narration.endsWith(goal));
+  const tip='Saving more money helps you reach your goal.';
+  const opening={...plan[0],shot:'custom',narration:'{{coins}}',cue:'',coinSteps:[{operation:'set',amount:4}]};
+  async function reviseWithComment(line) {
+    replies.push(qualitative.with(2,{...qualitative[2],narration:qualitative[2].narration+' '+line}));
+    const base=await generateStoryboard(finance,'mock',signal);
+    assert.ok(checkStoryboardRender(base).input);
+    replies.push([opening]);
+    return reviseStoryboard(base,finance,'Start with four coins',base.scenes[0].id,'mock',signal);
+  }
+  const advised=await reviseWithComment(tip);
+  assert.deepEqual(counts(advised),[4,4,4,4]);
+  assert.ok(checkStoryboardRender(advised).input.scenes[2].narration.endsWith(tip));
+  for (const line of ['Your savings can help you reach your goals.', 'Add a note to your journal.',
+    'A balance is a snapshot of what is available at a particular moment.']) {
+    assert.ok(checkStoryboardRender(await reviseWithComment(line)).input.scenes[2].narration.endsWith(line));
+  }
+  const advice='Saving more money can help with a future trip. Check your balance regularly.';
+  assert.ok(checkStoryboardRender(await reviseWithComment(advice)).input.scenes[2].narration.endsWith(advice));
+  for(const claim of ['All your funds vanished.', 'You have run out of coins.', 'You have used up every coin.',
+    'The jar is bare.', 'An unfamiliar teaching sentence.', 'You now have twice as many.', 'Your funds have vanished.',
+    'You have no savings left.', 'The account has been wiped out.', 'Now your funds have disappeared.', tip+' Your funds have vanished.']){
+    const pending=await reviseWithComment(claim);
+    assert.ok(pending.scenes[2].narration.endsWith(claim));
+    assert.ok(pending.scenes[2].reviewFlags.some(f=>f.blocking && f.code==='COIN_NARRATION_REVIEW'));
+    assert.equal(checkStoryboardRender(pending).failure.code,'UNRESOLVED_REVIEW_FLAGS');
+    pending.scenes[2].reviewFlags=[];
+    assert.ok(checkStoryboardRender(pending).failure);
+    // Previously migrated boards can have matching source, template and speech.
+    const stale=structuredClone(advised);
+    const scene=stale.scenes[2], params=scene.visual.parameters;
+    params.coinSource.narration=params.coinSource.narration.replace(tip,claim);
+    params.coinTemplate=params.coinTemplate.replace(tip,claim);
+    scene.narration=scene.narration.replace(tip,claim);
+    assert.ok(checkStoryboardRender(stale).failure);
+  }
+  const flagged=await reviseWithComment('You have used up every coin.');
+  replies.push([{...opening,coinSteps:[{operation:'set',amount:5}]}]);
+  const stillPending=await reviseStoryboard(flagged,finance,'Start with five',flagged.scenes[0].id,'mock',signal);
+  assert.equal(checkStoryboardRender(stillPending).failure.code,'UNRESOLVED_REVIEW_FLAGS');
+  assert.ok(stillPending.scenes[2].narration.includes('You have used up every coin.'));
+  replies.push([{...opening,title:'Record the balance',coinPrompt:'Add a note to your journal.',
+    coinSteps:[{operation:'hold',amount:0}]}]);
+  const resolved=await reviseStoryboard(stillPending,finance,'Keep this balance and suggest journaling',
+    stillPending.scenes[2].id,'mock',signal);
+  assert.deepEqual(counts(resolved),[5,5,5,5]);
+  assert.ok(resolved.scenes[2].narration.includes('Add a note to your journal.'));
+  assert.ok(!resolved.scenes[2].visual.parameters.coinSource);
+  assert.ok(!resolved.scenes[2].reviewFlags.some(f=>f.blocking));
+  assert.ok(flagged.scenes[2].reviewFlags.some(f=>f.blocking));
   const savings={title:'Saving coins',explanation:''};
   const savingPlan=plan.map(scene=>({...scene,shot:'custom'}));
   replies.push(savingPlan);
@@ -416,6 +465,46 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   assert.equal(replies.length,0);
 });
 
+test('account guidance cannot authorize a conflicting result in the same scene',async()=>{
+  const {outputFiles}=await build({entryPoints:['app/coin-ledger.ts'],format:'esm',platform:'node',bundle:true,write:false});
+  const {ledger}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  const tip='Saving more money helps you reach your goal.';
+  const reject=i=>assert.fail('invalid scene '+i);
+  const opening={narration:'Start with four coins.'};
+  const legacy=narration=>ledger([opening,{narration}],reject);
+  const structured=narration=>ledger([{narration:'{{coins}} '+narration,coinSteps:[{operation:'set',amount:4}]}],reject);
+  assert.equal(legacy(tip)[1][0].operation,'hold');
+  assert.equal(structured(tip)[0][0].resultingBalance,4);
+  for(const claim of ['You now have twice as many.', 'Your funds have vanished.', 'You have no savings left.']){
+    assert.throws(()=>legacy(tip+' '+claim),/scene 2/);
+    assert.throws(()=>legacy(claim+' '+tip),/scene 2/);
+    assert.throws(()=>structured(tip+' '+claim),/scene 1/);
+  }
+});
+
+test('legacy and structured holds share the same teaching catalog and fail closed at export',async()=>{
+  const {outputFiles}=await build({
+    stdin:{contents:"export * from './app/coin-ledger.ts'; export * from './app/coin-narration.ts';",resolveDir:process.cwd()},
+    format:'esm',platform:'node',bundle:true,write:false,
+  });
+  const {ledger,teachingPrompts,guidedTemplate}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+  const start={narration:'Start with four coins.'};
+  const reject=i=>assert.fail('invalid scene '+i);
+  const hold={operation:'hold',amount:0};
+  for(const text of [...teachingPrompts,guidedTemplate('hold',1,3,0).slice('{{coins}}'.length).trim()]){
+    const imported=ledger([start,{narration:text}],reject);
+    const planned=ledger([start,{narration:'{{coins}} '+text,coinSteps:[hold]}],reject);
+    assert.deepEqual(imported,planned);
+  }
+  const uncertain=[start,{narration:'A new explanation outside the catalog.'},{narration:'Add two coins.'}];
+  const flagged=[];
+  const rows=ledger(uncertain,reject,i=>flagged.push(i));
+  assert.deepEqual(flagged,[2]);
+  assert.equal(rows[2][0].resultingBalance,6);
+  assert.throws(()=>ledger(uncertain,reject),/scene 2/);
+  assert.throws(()=>ledger([start,{narration:'Remove five coins.'}],reject,()=>{}),/scene 2/);
+});
+
 test('financial quantities exclude ordinary counts and time references',()=>{
   const detects=narration=>needsCustomAmounts('Compound interest',[{title:'Step 1',narration}]);
   for(const text of ['One important idea is patience.', 'Two friends save for 3 years.', 'Review one lesson at a time.']) {
@@ -480,6 +569,8 @@ test('constrained coin templates reject arbitrary prose even when it contains no
     const steps=[{operation,amount:operation==='hold'?0:2}];
     const template=guidedTemplate(operation,1,4,8);
     assert.ok(allowedTemplate(template,steps));
+    assert.ok(!template.includes('Record the gift'));
+    assert.equal(allowedTemplate('{{coins}} Record the gift in your notebook.',steps),operation==='multiply');
     for(const prompt of teachingPrompts) assert.ok(allowedTemplate(template+' '+prompt,steps));
     for(const extra of ['The jar is bare.','Everything disappeared.','Invented prose.','You have run out of coins.']){
       assert.equal(allowedTemplate(template+' '+extra,steps),false);

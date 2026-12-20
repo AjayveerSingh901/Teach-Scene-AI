@@ -25,7 +25,7 @@ Follow the [hosted verification checklist](PROJECT-STATUS.md#follow-up-checks) a
 
 ## V1.1 currency support
 
-V1 validates whole-coin examples. Currency support is deferred to v1.1. Define units, precision, rounding and matching narration and labels before supporting monetary examples.
+V1 validates whole-coin examples. Verify the shared narration catalog in hosted Studio by correcting a flagged legacy scene and exporting the revised version. Currency support is deferred to v1.1. Define units, precision, rounding and matching narration and labels before supporting monetary examples.
 
 ## V2 scheduled publishing
 

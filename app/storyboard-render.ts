@@ -5,6 +5,9 @@ import type { StoryboardContent } from "./storyboard-types.js";
 import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
 
 class CoinReviewError extends Error {}
+function invalidCoinScene(scene: number): never {
+  throw new CoinReviewError("Revise scene " + scene + " using the coin plan and supported teaching prompts. Check the amounts and any older free-form wording.");
+}
 
 const circuitMotion: Record<string, string> = {
   open: "Highlight the gap in the switch. Leave the bulb dark.",
@@ -21,7 +24,7 @@ export function checkStoryboardRender(board: StoryboardContent) {
   return checkStoryboardVisuals(board);
 }
 
-export function checkStoryboardVisuals(board: StoryboardContent) {
+export function checkStoryboardVisuals(board: StoryboardContent, draft = false) {
   if (board.scenes.every(scene => isCustomVisualType(scene.visual.type))) {
     const input = {
       title: board.title,
@@ -43,7 +46,10 @@ export function checkStoryboardVisuals(board: StoryboardContent) {
           return coinTemplate === undefined ? {narration: scene.narration, bridgeMeasurements: scene.visual.parameters.bridgeMeasurements} : {
             narration: coinTemplate, coinSteps: transactions ?? [], coinSource: scene.visual.parameters.coinSource,
           };
-        }), scene => { throw new CoinReviewError("Revise scene " + scene + " using the coin plan and supported teaching prompts. Check the amounts and any older free-form wording."); });
+        }), invalidCoinScene, draft ? number => {
+          const flags = board.scenes[number - 1].reviewFlags;
+          if (!flags.some(flag => flag.code === "COIN_NARRATION_REVIEW" && flag.blocking)) invalidCoinScene(number);
+        } : undefined);
         for (const [index, scene] of input.scenes.entries()) {
           const parameters = board.scenes[index].visual.parameters;
           const stored = parameters.transactions;
