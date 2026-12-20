@@ -1,8 +1,10 @@
 # TeachScene AI project status
 
-Reviewed 20 December 2026. Local checks passed for title-independent coin plans, narration and export validation, Atlas upload acceptance, cancellation of hidden Reel link retries and Studio copy. All 73 tests passed. New and imported coin narration share one catalog. Ambiguous legacy commentary blocks approval until the scene is revised. Scoped edits preserve untouched legacy explanations and qualitative teaching text while recalculating balances. Mock worker checks confirm deleted projects and missing videos stop Reel link retries. Local Chrome exported an 80.94-second revised coin lesson at 1080 × 1920 with simulated Gemini and real Kokoro speech. Scoped legacy edits preserving explanations, narration duration and balance commentary have regression coverage. Hosted verification remains open. Start with the [AI handover](AI-HANDOVER.md) for the user journey, implementation map and working agreements.
+Reviewed 20 December 2026. All 77 local tests, typechecking and both builds passed. Hosted startup rejects SQLite and missing S3 settings. Startup and readiness check Atlas and signed S3 bucket versioning. A simulated outage returned 503 and recovered without a restart. The library reads each Atlas page from one snapshot, including job details and the filtered count. Chrome confirmed My Videos updates active renders across multiple pages and refreshes on focus. The local replica set verified atomic queue changes and rollback. The three deferred narration issues remain open. See the [AI handover](AI-HANDOVER.md) and [development history](DEVELOPMENT-HISTORY.md).
 
 ## Next task
+
+**Verify hosted persistence and readiness.** After an authorized deployment, confirm the serving commit, /api/v1/ready, Atlas project retention and access to the same versioned S3 export after a restart.
 
 **Verify the hosted Idea panel.** Check which commit Render is serving. Sign in through the [public site](https://teach-scene-ai.vercel.app/) with a test account that has a verified export. Open a disposable Idea, ask Help me plan a question with real Gemini, reload to confirm history, try Dictate with permission, then select Use a format. Confirm that the title and explanation stay intact. Record the deployed revision and results. No Instagram publication is required.
 

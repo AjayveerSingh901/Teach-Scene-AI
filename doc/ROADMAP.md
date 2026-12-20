@@ -11,7 +11,7 @@ Reviewed 15 December 2026. See [status](PROJECT-STATUS.md) for the next action a
 
 ## V1 checks still open
 
-After confirming the deployed revision, check that an active planning request blocks deletion of a disposable project. Verify that a real Gemini lesson starting with “Deposit twenty-five coins” after an introduction shows the same balance in review and export.
+Confirm the bucket region, s3:GetBucketVersioning permission and enabled versioning before deployment. Check the deployed revision, readiness response, Atlas persistence and versioned S3 playback after a restart. Then check that an active planning request blocks deletion of a disposable project. Verify that a real Gemini lesson starting with “Deposit twenty-five coins” after an introduction shows the same balance in review and export.
 
 Follow the [hosted verification checklist](PROJECT-STATUS.md#follow-up-checks) after the Idea panel check. Record browser, release, results and simulated providers. Test mobile and background behavior separately.
 

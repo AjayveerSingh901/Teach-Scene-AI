@@ -505,17 +505,30 @@ export function atlasRenders(client: MongoClient, db: Db, projects: Collection<A
       }});
       return;
     }
-    const changed = await jobs.updateOne({...filter, nextChunk: index}, {
+    const expected = { ...filter, nextChunk: index };
+    if (last) {
+      // The worker and library must see the same handoff, even during cancellation.
+      return client.withSession(session => session.withTransaction(async () => {
+        const queued = await jobs.updateOne(expected, {
+          $push: { audio: pcm },
+          $set: { "job.status": "queued", "job.stage": "queued", "job.progressPercent": null },
+          $unset: { "job.browserVoice": "", nextChunk: "", audioBytes: "", leaseUntilMs: "", claimToken: "" },
+        }, { session });
+        if (!queued.matchedCount) return;
+        const project = await projects.updateOne({ _id: job.projectId, activeRenderId: job.id },
+          { $set: { displayStage: "queued" } }, { session });
+        if (!project.matchedCount) throw new MissingRenderClaim("Narration lost its project claim.");
+        return { accepted: true };
+      }));
+    }
+    const changed = await jobs.updateOne(expected, {
       $push: { audio: pcm },
-      ...(last ? {
-        $set: { "job.status": "queued" as const, "job.stage": "queued" as const, "job.progressPercent": null },
-        $unset: { "job.browserVoice": "" as const, nextChunk: "" as const, audioBytes: "" as const, leaseUntilMs: "" as const, claimToken: "" as const },
-      } : { $set: { nextChunk: index + 1, audioBytes: total, leaseUntilMs: Date.now() + speechLeaseMs,
-        "job.progressPercent": Math.floor(100 * (index + 1) / chunks.length) } }),
+      $set: { nextChunk: index + 1, audioBytes: total, leaseUntilMs: Date.now() + speechLeaseMs,
+        "job.progressPercent": Math.floor(100 * (index + 1) / chunks.length) },
     });
     return changed.modifiedCount ? { accepted: true } : undefined;
   }
 
   return { initialize, speech, start, get, getVideo, listVideos, enqueue, enqueueRerender, updateAttempt, media, mediaRoot: media.root,
-    listJobs: async (ids: string[]) => new Map((ids.length ? await jobs.find({ _id: { $in: ids } }, {projection: {job: 1}}).toArray() : []).map(row => [row._id, row.job])) };
+    listJobs: async (ids: string[], session: ClientSession) => new Map((ids.length ? await jobs.find({ _id: { $in: ids } }, {session, projection: {job: 1}}).toArray() : []).map(row => [row._id, row.job])) };
 }

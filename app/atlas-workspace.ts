@@ -57,6 +57,7 @@ export async function openAtlasWorkspace() {
   const postDrafts = atlasPostDrafts(client, db);
   const instagram = atlasInstagram(client, db, projects, renders);
   try {
+    await renders.media.checkReady();
     await client.connect();
     await Promise.all([
       people.createIndex({ email: 1 }, { unique: true, name: "account_email" }),
@@ -161,13 +162,17 @@ export async function openAtlasWorkspace() {
     ] : [
       { updatedAtMs: { $lt: Number(cursor.value) } }, { updatedAtMs: Number(cursor.value), _id: { $lt: cursor.id } },
     ] }];
-    const [rows, total] = await Promise.all([
-      projects.find(pageFilter).sort(sort === "title" ? { titleKey: 1, _id: 1 } : { updatedAtMs: -1, _id: -1 }).limit(limit + 1).toArray(),
-      projects.countDocuments(filter),
-    ]);
+    // Pin the page, filtered count and job details to one point in time.
+    // Keep reads sequential so the first read establishes the snapshot.
+    const { rows, total, jobs } = await client.withSession({ snapshot: true }, async session => {
+      const rows = await projects.find(pageFilter, { session })
+        .sort(sort === "title" ? { titleKey: 1, _id: 1 } : { updatedAtMs: -1, _id: -1 })
+        .limit(limit + 1).toArray();
+      const total = await projects.countDocuments(filter, { session });
+      const ids = rows.slice(0, limit).flatMap(row => row.latestRenderId ? [row.latestRenderId] : []);
+      return { rows, total, jobs: await renders.listJobs(ids, session) };
+    });
     const current = rows.slice(0, limit);
-    const jobIds = current.flatMap(row => row.latestRenderId ? [row.latestRenderId] : []);
-    const jobs = await renders.listJobs(jobIds);
     const items: ProjectListingItem[] = current.map(row => {
       const job: RenderJob | undefined = row.latestRenderId ? jobs.get(row.latestRenderId) : undefined;
       const stage = row.displayStage ?? (row.hasCurrentStoryboard ? "storyboard" : "draft");
@@ -311,7 +316,11 @@ export async function openAtlasWorkspace() {
     }));
   }
 
-  return { storage: "atlas" as const, accounts, get, list, planning, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, storyboards, renders, postDrafts, instagram,
+  async function ping() {
+    await Promise.all([db.command({ ping: 1 }, { timeoutMS: 2000 }), renders.media.checkReady()]);
+  }
+
+  return { storage: "atlas" as const, ping, accounts, get, list, planning, listFormats, templateSettings, saveTemplateSettings, create, saveDraft, deleteProject, storyboards, renders, postDrafts, instagram,
     owns: async (id: string, ownerId: string) => Boolean(await projects.findOne(owned(id, ownerId), { projection: { _id: 1 } })),
     close: () => { renders.media.close(); return client.close(); } };
 }

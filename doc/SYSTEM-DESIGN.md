@@ -8,6 +8,10 @@ Bridge measurements and compound-interest examples share [English number parsing
 
 ### Hosted services
 
+Public mode requires explicit Atlas and S3 configuration. [Storage configuration](../app/storage-config.ts) keeps local defaults limited to loopback mode. The [HTTP readiness check](../scripts/check-readiness.mjs) exercises startup with an unresponsive database. The AWS SDK resolves the region and credentials and checks bucket versioning with a signed read-only request during initialization and readiness. Grant s3:GetBucketVersioning on the configured bucket. Object permissions still require export verification. Deployment probes should use `/api/v1/ready` or `/api/v1/health`. Only `/api/v1/live` is independent of workspace availability.
+
+The final browser speech chunk and the Atlas project's queued state commit together. A missing active job claim rolls back both writes. Each Atlas library page reads the project rows, filtered count and render jobs sequentially in a single MongoDB snapshot session. Separate page requests get fresh snapshots. My Videos refreshes active renders every five seconds while visible and reloads the current filtered pages on focus. It follows fresh cursors and retains the last successful listing during network failures.
+
 Use [project status](PROJECT-STATUS.md) for release evidence. The hosted design has four creator steps, Idea → Storyboard → Video → Share.
 
 ```text

@@ -5,6 +5,7 @@ import { projectHref, projectsApi, useCreateExplainer } from "./create-explainer
 import { videoScreenHref } from "./video-links.js";
 import { LibraryIcon } from "./library-icons.js";
 
+const pageSize = 20;
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
@@ -131,7 +132,7 @@ export function MyVideos() {
   const deletingNow = useRef(false);
   const request = useRef<AbortController | null>(null);
   const creator = useCreateExplainer();
-  const filter = new URLSearchParams({ search: appliedSearch, status, sort }).toString();
+  const filter = new URLSearchParams({ search: appliedSearch, status, sort, limit: String(pageSize) }).toString();
   const filtered = Boolean(search.trim() || status);
 
   useEffect(() => {
@@ -153,6 +154,52 @@ export function MyVideos() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [filter, reload]);
+
+  // Refresh the loaded window in the current sort order. Following fresh
+  // cursors also fills gaps when a render moves out of the selected filter.
+  const activeRenders = page.items.some(item => item.stage === "queued" || item.stage === "rendering");
+  const loaded = page.items.length;
+  useEffect(() => {
+    if (loading || loadingMore || listError) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let refreshing = false;
+    async function refresh() {
+      if (document.hidden || refreshing || signal.aborted) return;
+      refreshing = true;
+      try {
+        const items = new Map<string, ProjectListingItem>();
+        let cursor: string | null = null;
+        let total = 0;
+        const pages = Math.max(1, Math.ceil(loaded / pageSize));
+        for (let i = 0; i < pages; i++) {
+          const suffix: string = cursor ? "&cursor=" + encodeURIComponent(cursor) : "";
+          const next: ProjectPage = await readApi<ProjectPage>(projectsApi + "?" + filter + suffix, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+          });
+          if (signal.aborted) return;
+          for (const item of next.items) items.set(item.id, item);
+          total = next.total;
+          cursor = next.nextCursor;
+          if (!cursor) break;
+        }
+        setPage({ items: [...items.values()], nextCursor: cursor, total });
+      } catch {
+        // Keep the last successful list during transient failures.
+      } finally {
+        refreshing = false;
+      }
+    }
+    const timer = activeRenders ? window.setInterval(refresh, 5000) : undefined;
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [filter, reload, loading, loadingMore, listError, activeRenders, loaded]);
 
   async function removeProject() {
     if (!deleteTarget || deletingNow.current) return;

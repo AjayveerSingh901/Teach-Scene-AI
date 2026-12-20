@@ -13,6 +13,6 @@ export async function markProjectRendering(projects, projectId, jobId, session) 
     { $set: { displayStage: 'rendering' } },
     { session },
   );
-  // Browser narration already displays "rendering" before the MP4 worker takes over.
+  // An older queued job may already display "rendering".
   if (!result.matchedCount) throw new MissingRenderClaim('Queued render is missing its project claim.');
 }

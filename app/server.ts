@@ -1,3 +1,5 @@
+import { S3ReadinessError } from "./atlas-media.js";
+import { storageConfig } from "./storage-config.js";
 import { browserExport } from "./browser-transfer.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -31,8 +33,7 @@ const bindAddress = publicUrl ? "0.0.0.0" : "127.0.0.1";
 const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 if (publicUrl) hosts.add(publicUrl.host);
 if (upstreamHost) hosts.add(upstreamHost);
-const storage = process.env.TEACHSCENE_STORAGE ?? "sqlite";
-if (storage !== "sqlite" && storage !== "atlas") throw new Error("TEACHSCENE_STORAGE must be sqlite or atlas.");
+const { storage } = storageConfig();
 const files = new Map([
   ...(browserExport ? [["/assets/browser-encoder.js", ["assets/browser-encoder.js", "text/javascript; charset=utf-8"]]] : []),
   ["/assets/auth.css", ["assets/auth.css", "text/css; charset=utf-8"]],
@@ -166,15 +167,23 @@ async function handleRequest(request: IncomingMessage, response: ServerResponse)
     response.setHeader("Vary", "Cookie");
     asset = await workspace?.accounts.userId(request.headers.cookie) ? signedInHome : publicHome;
   }
-  const health = path === "/api/v1/health";
+  const live = path === "/api/v1/live";
+  const health = path === "/api/v1/health" || path === "/api/v1/ready";
 
-  if (!asset && !health) return reject(404, "NOT_FOUND", "This route does not exist.");
+  if (!asset && !health && !live) return reject(404, "NOT_FOUND", "This route does not exist.");
   if (request.method !== "GET" && !head) {
     response.setHeader("Allow", "GET, HEAD");
     return reject(405, "METHOD_NOT_ALLOWED", "Use GET or HEAD for this route.");
   }
 
-  if (health) return sendJson(response, 200, { status: "ok" }, head);
+  if (live) return sendJson(response, 200, { status: "ok" }, head);
+  if (health) {
+    if (!workspace || !handleProjects || !server.listening) {
+      return sendJson(response, 503, { status: "starting" }, head);
+    }
+    if (workspace.storage === "atlas") await workspace.ping();
+    return sendJson(response, 200, { status: "ok" }, head);
+  }
   if (asset?.type === "video/mp4") {
     const size = asset.body.length;
     const range = head || request.headers["if-range"] ? undefined : byteRange(request.headers.range, size);
@@ -262,7 +271,8 @@ async function initialize() {
 }
 
 server.listen(port, bindAddress, () => {
-  void initialize().catch(() => {
+  void initialize().catch(error => {
+    if (error instanceof S3ReadinessError) console.error(error.message);
     console.error(`TeachScene AI could not open the ${storage} workspace.`);
     process.exitCode = 1;
     server.close();

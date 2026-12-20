@@ -36,6 +36,12 @@ Open the URL printed by the server. Use `npm.cmd` if PowerShell blocks the `npm.
 
 Set TEACHSCENE_PUBLIC_ORIGIN on the Node host to the public HTTPS origin, such as https://teachscene-ai.vercel.app. Hosted mode listens on 0.0.0.0 and uses the hosting provider's PORT when set. If the proxy sends the backend's hostname as the Host header, set TEACHSCENE_UPSTREAM_HOST to that hostname, with the port if the proxy includes it. The app compares writes against the configured public origin and issues Secure session cookies. Leave TEACHSCENE_PUBLIC_ORIGIN unset to use the local loopback server.
 
+Hosted Studio requires `TEACHSCENE_STORAGE=atlas`, `MONGODB_URI`, `MONGODB_DATABASE` and a nonblank `TEACHSCENE_S3_BUCKET`. Public mode rejects SQLite and missing bucket configuration before listening. Configure a private versioned bucket and keep the AWS credentials on the server. Set `AWS_REGION` to the bucket region or provide the region through an AWS profile. The AWS SDK must resolve credentials with `s3:GetBucketVersioning` on the bucket. Studio sends a signed read-only request at startup and requires versioning to be enabled. Confirm object write, read and cleanup permissions with a real test export.
+
+Use `GET /api/v1/health` or `GET /api/v1/ready` for deployment readiness. Both return 503 while starting or if a dependency check fails. Atlas gets a two-second timeout. If configured, S3 gets four seconds to check bucket versioning. Concurrent probes share one in-flight S3 check. Use `/api/v1/live` only for process liveness. All three accept HEAD.
+
+After building, run `node scripts/check-readiness.mjs` for isolated HTTP checks. Run `node scripts/check-atlas-ideas.mjs --chrome --readiness` with local mongod and Chrome for the queue handoff, snapshot consistency, paginated library and simulated S3 outage checks. Add `--export` to use the same disposable replica set with the cached Kokoro assets for a full local export.
+
 ### Recover projects created before accounts
 
 Start the updated app with the SQLite workspace that contains your old projects and create or sign in to the local account you want to own them. From the repository, run the command below with that account’s email.
