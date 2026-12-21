@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {isIllustration, illustrationShapes} from './illustrated-motion.mjs';
-import {lessons, selectedShot, liftPose, inputCylinder, needsCustomAmounts} from './lesson-motion.mjs';
+import {illustrationPreviewFrames, isIllustration, illustrationShapes, illustrationPose, fitGeneratedIllustration} from './illustrated-motion.mjs';
+import {lessons, lessonFor, lessonPrompt, selectedShot, liftPose, inputCylinder, needsCustomAmounts} from './lesson-motion.mjs';
 
-const titles = ['How a hydraulic lift works', 'The water cycle', 'DNS basics', 'Compound interest'];
+const titles = ['How a hydraulic lift works', 'The water cycle', 'DNS basics', 'Compound interest', 'How a refrigerator works', 'How the heart pumps blood', 'How a zipper joins two rows of teeth', 'Why a pinhole camera flips the image', 'How a pendulum transfers energy', 'How a fixed pulley changes the direction of force'];
 const bundle = await build({
   entryPoints: ['prototype/illustrated-video.jsx'], format: 'cjs', platform: 'node',
   external: ['react'], bundle: true, write: false,
@@ -35,6 +35,30 @@ test('lift maintains swept volume and platform continuity across each stroke', (
   }
 });
 
+test('circuit lessons require a complete subject in prompts, shot choices and validation', () => {
+  for (const title of ['How does a refrigerator magnet work?', 'Fridge magnets',
+    'How do artificial heart pumps work?', 'How does a mechanical heart pump work?',
+    'Heart pumps explained', 'A heart pump', 'Heart pump basics', 'The heart pumps for beginners',
+    'How do heart pumps work?', 'A refrigerator door seal', 'A model of the human heart muscle']) {
+    assert.equal(lessonFor(title), undefined, title);
+    assert.equal(lessonPrompt(title), '', title);
+    for (const step of ['pump', 'compress']) assert.equal(selectedShot(title, step), undefined, title);
+  }
+  for (const [title, key] of [
+    ['How does a refrigerator work?', 'fridge'], ['How do fridges keep food cold?', 'fridge'],
+    ['The refrigeration cycle explained', 'fridge'], ['Vapor-compression refrigeration', 'fridge'],
+    ['How does the heart pump?', 'heart'], ['How the human heart pumps', 'heart'],
+    ['How does the human heart pump blood?', 'heart'], ['How blood flows through the heart', 'heart'],
+    ['  THE   CARDIAC CYCLE! ', 'heart'], ['How the heart beats', 'heart'],
+  ]) {
+    assert.equal(lessonFor(title), lessons[key], title);
+    assert.ok(lessonPrompt(title).includes(JSON.stringify(lessons[key].actions)), title);
+    for (const step of Object.keys(lessons[key].actions)) {
+      assert.deepEqual(selectedShot(title, step).illustration, {lesson:key, step}, title);
+    }
+  }
+});
+
 test('all approved shots animate after their cue and render without invalid coordinates', () => {
   Object.values(lessons).forEach(({actions},index)=>{
     for (const step of Object.keys(actions)) {
@@ -48,6 +72,10 @@ test('all approved shots animate after their cue and render without invalid coor
       assert.doesNotMatch(mid,/NaN|undefined|Infinity/);
     }
   });
+  for (const title of ['How does the heart work?', 'How does the human heart pump blood?', 'The human heart.']) {
+    assert.equal(selectedShot(title, 'pump')?.illustration.lesson, 'heart');
+  }
+  assert.equal(selectedShot('Heart-shaped leaves', 'pump'), undefined);
   assert.equal(selectedShot('A bicycle', 'rise'),undefined);
   assert.equal(selectedShot('DNS','rise'),undefined);
   assert.equal(isIllustration({lesson:'lift',step:'constructor'}),false);
@@ -89,8 +117,20 @@ test('generated lesson shots survive approval, scoped revision and custom replac
     ]}}],
   ];
   let lastPrompt;
+  const auditReplies=[];
+  const storyboardSchemas=[];
   t.mock.method(globalThis,'fetch',async (url,options) => {
-    lastPrompt=JSON.parse(options.body).contents[0].parts[0].text;
+    const request=JSON.parse(options.body);
+    const prompt=request.contents[0].parts[0].text;
+    if (prompt.startsWith('Audit these vector')) {
+      const {scenes}=JSON.parse(prompt.split('\n').at(-1));
+      const issues=auditReplies.shift() ?? {};
+      const text=JSON.stringify({scenes:scenes.map(({scene})=>({scene,issue:issues[scene] ?? ''}))});
+      return Response.json({candidates:[{content:{parts:[{text}]}}]});
+    }
+    lastPrompt=prompt;
+    const schema=request.generationConfig.responseJsonSchema.properties.scenes;
+    if (schema.items.properties.coinSteps) storyboardSchemas.push(schema);
     const text=JSON.stringify({scenes:replies.shift()});
     return Response.json({candidates:[{content:{parts:[{text}]}}]});
   });
@@ -99,7 +139,23 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   const board=await generateStoryboard(draft,'mock',signal);
   const approval=checkStoryboardRender(board);
   assert.deepEqual(approval.input.scenes.map(s=>s.illustration.step),scenes.map(s=>s.shot));
+  for (const index of [4,5]) {
+    const lesson = Object.values(lessons)[index];
+    const steps = Object.keys(lesson.actions);
+    replies.unshift(scenes.map((scene,i)=>({...scene,shot:steps[i],motion:lesson.actions[steps[i]]})));
+    const generated = await generateStoryboard({...draft,title:titles[index]},'mock',signal);
+    assert.deepEqual(checkStoryboardRender(generated).input.scenes.map(s=>s.illustration.step),steps);
+  }
   const revision=await reviseStoryboard(board,draft,'Simplify',board.scenes[1].id,'mock',signal);
+  assert.equal(storyboardSchemas.length,4);
+  assert.deepEqual(storyboardSchemas.map(schema=>schema.maxItems),[undefined,undefined,undefined,1]);
+  for (const schema of storyboardSchemas) {
+    assert.equal(schema.items.properties.coinSteps.maxItems,undefined);
+  }
+  replies.unshift(scenes.slice(0,2));
+  await assert.rejects(generateStoryboard(draft,'mock',signal),/three to eight scenes/);
+  replies.unshift(scenes);
+  await assert.rejects(reviseStoryboard(board,draft,'Simplify',board.scenes[1].id,'mock',signal),/scene scope/);
   assert.equal(revision.scenes[0],board.scenes[0]);
   assert.equal(revision.scenes[1].visual.parameters.illustration.step,'press');
   const custom=await reviseStoryboard(revision,draft,'Replace with a gear',board.scenes[1].id,'mock',signal);
@@ -122,6 +178,61 @@ test('generated lesson shots survive approval, scoped revision and custom replac
   const bridgeInput=checkStoryboardRender(overBridge).input.scenes[1];
   assert.equal(bridgeInput.illustration.step,'lower');
   assert.equal(bridgeInput.motion,lessons.lift.actions.lower);
+
+  const wind=scenes.map(({shot,...scene})=>({...scene,title:shot,motion:'Spin the rotor',
+    narration:'Watch the turbine turn. '+'Wind turns the rotor and the generator supplies electricity to the lamp. '.repeat(3)}));
+  const rotor=action=>({motion:'Spin the blades.',illustration:{style:'studio',objects:[
+    {shape:'rectangle',color:'white',x:40,y:65,width:4,height:52,action:'still'},
+    {shape:'fan',color:'blue',x:40,y:40,width:30,height:35,action},
+  ]}});
+  const windDraft={title:'Energy from wind',explanation:''};
+  for (const [title,shot] of [['How does a refrigerator magnet work?', 'compress'], ['How do artificial heart pumps work?', 'pump'],
+    ['Heart pumps explained', 'pump'], ['A heart pump', 'pump']]) {
+    replies.push(wind.map(scene=>({...scene,shot})),wind.map(()=>rotor('spin')));
+    const customBoard=await generateStoryboard({title,explanation:''},'mock',signal);
+    assert.equal(storyboardSchemas.at(-1).items.properties.shot,undefined);
+    assert.ok(checkStoryboardRender(customBoard).input.scenes.every(s=>s.illustration.objects?.length));
+  }
+  replies.push(wind,[rotor('spin'),rotor('reveal'),rotor('spin'),rotor('spin')],[rotor('spin')]);
+  const turbine=await generateStoryboard(windDraft,'mock',signal);
+  assert.deepEqual(checkStoryboardRender(turbine).input.scenes.map(s=>s.illustration.objects[1].action),Array(4).fill('spin'));
+  assert.equal(JSON.parse(lastPrompt.split('\n').at(-1)).scenes.length,1);
+  assert.deepEqual(JSON.parse(lastPrompt.split('\n').at(-1)).scenes[0].existingIllustration,rotor('reveal').illustration);
+  for (const change of [{shape:'phone'}, {x:55}, {color:'red'}]) {
+    const unrelated=rotor('spin');
+    Object.assign(unrelated.illustration.objects[1],change);
+    replies.push(wind,[rotor('reveal'),rotor('spin'),rotor('spin'),rotor('spin')],[unrelated]);
+    const guarded=await generateStoryboard(windDraft,'mock',signal);
+    assert.deepEqual(checkStoryboardRender(guarded).input.scenes[0].illustration,rotor('reveal').illustration);
+  }
+  for (const action of ['spin','shuttle','beat','flow']) {
+    assert.equal(illustrationPreviewFrames(rotor(action).illustration,450),450);
+    assert.equal(illustrationPreviewFrames(rotor(action).illustration,50),50);
+  }
+  assert.equal(illustrationPreviewFrames(rotor('turn').illustration,450),180);
+  replies.push(wind,wind.map(()=>rotor('reveal')),[]);
+  const fallback=await generateStoryboard(windDraft,'mock',signal);
+  assert.equal(checkStoryboardRender(fallback).input.scenes[0].illustration.objects[1].action,'reveal');
+
+  const misplaced=rotor('spin');
+  misplaced.illustration.objects[1].shape='phone';
+  replies.push(wind,[rotor('spin'),misplaced,rotor('spin'),rotor('spin')],[rotor('spin')]);
+  const fixed=await generateStoryboard(windDraft,'mock',signal);
+  assert.equal(checkStoryboardRender(fixed).input.scenes[1].illustration.objects[1].shape,'fan');
+  const redraw=JSON.parse(lastPrompt.split('\n').at(-1)).scenes;
+  assert.equal(redraw.length,1);
+  assert.match(redraw[0].correction,/unrelated phone/);
+  replies.push(wind,[rotor('spin'),misplaced,rotor('spin'),rotor('spin')],[misplaced]);
+  await assert.rejects(generateStoryboard(windDraft,'mock',signal),/Scene 2 could not be matched/);
+
+  auditReplies.push({3:'The blade is disconnected from the axle.'},{});
+  replies.push(wind,wind.map(()=>rotor('spin')),[rotor('turn')]);
+  const rechecked=await generateStoryboard(windDraft,'mock',signal);
+  assert.deepEqual(checkStoryboardRender(rechecked).input.scenes.map(s=>s.illustration.objects[1].action),
+    ['spin','spin','turn','spin']);
+  auditReplies.push({3:'Wrong direction'},{3:'Still wrong'});
+  replies.push(wind,wind.map(()=>rotor('spin')),[rotor('turn')]);
+  await assert.rejects(generateStoryboard(windDraft,'mock',signal),/Scene 3 could not be matched/);
 
   const finance={title:'Compound interest',explanation:''};
   const qualitative=Object.keys(lessons.compound.actions).map(shot=>({
@@ -576,4 +687,26 @@ test('constrained coin templates reject arbitrary prose even when it contains no
       assert.equal(allowedTemplate(template+' '+extra,steps),false);
     }
   }
+});
+
+test('continuous motion respects cue, delay, travel limits and late frames', () => {
+  const rotor={shape:'fan',color:'white',width:32,height:44,x:27,y:37,action:'spin',delay:20};
+  const wire={shape:'line',color:'cyan',points:[0,0,45,0,45,100,100,100],x:50,y:50,width:46,height:26,action:'flow',delay:20};
+  const bulb={...rotor,x:73,y:63,shape:'bulb',action:'beat'};
+  const drawing={style:'blueprint',objects:[wire,rotor,bulb]};
+  assert.ok(isIllustration(drawing));
+  assert.equal(draw(drawing,-1),draw(drawing,36));
+  assert.match(draw(drawing,300),/stroke-dashoffset="-132"/);
+  for (const part of drawing.objects) {
+    assert.notDeepEqual(illustrationPose(part,300,450),illustrationPose(part,311,450));
+  }
+  for (const part of [{...wire,points:[20,20,20,20]},{...rotor,action:'flow'},{...rotor,action:'shuttle'}]) {
+    assert.equal(isIllustration({...drawing,objects:[part,bulb]}),false);
+  }
+  const piston={...rotor,action:'shuttle',dx:80,delay:0};
+  const plan={...drawing,objects:[piston,bulb]};
+  assert.equal(isIllustration(plan),false);
+  const fitted=fitGeneratedIllustration(plan).objects[0];
+  assert.equal(illustrationPose(fitted,60,450).x,82);
+  assert.equal(illustrationPose(fitted,120,450).x,27);
 });

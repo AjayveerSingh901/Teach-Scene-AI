@@ -1,5 +1,17 @@
 import {amountPattern, amountValue} from './spoken-numbers.mjs';
 
+// Match the whole subject after removing common lesson framing. A noun used
+// as a modifier in a longer title is insufficient evidence for a fixed circuit.
+function circuitTopic(subject) {
+  return new RegExp('^(?:(?:how(?: does| do)?|explain|understanding) )?(?:(?:a|an|the) )?(?:' +
+    subject.source + ')(?: explained| basics| for beginners| for kids)?$', 'i');
+}
+
+// Without "blood", only accept pump as a verb in an explicit how-question.
+// Standalone noun phrases such as "a heart pump" may describe a device.
+const heartSubject = circuitTopic(/(?:human )?heart(?: works?| beats?| circulates?| (?:pumps?|circulates?) blood(?: (?:through|around) the body)?)?|blood (?:flows?|circulation) through (?:the |a )?(?:human )?heart|(?:cardiac cycle|pulmonary circulation)(?: works?)?/);
+const pumpingQuestion = /^how (?:does (?:the |a )?(?:human )?heart pump|(?:the |a )?(?:human )?heart pumps)$/i;
+
 // Named shots carry the same geometry through preview, approval and export.
 export const lessons = {
   lift: {
@@ -38,6 +50,60 @@ export const lessons = {
       grow: 'Highlight interest earned on earlier interest in the growing stack.',
     },
   },
+  fridge: {
+    topic: circuitTopic(/(?:fridges?|refrigerators?)(?: works?| cools?(?: food)?| keeps? food cold)?|(?:refrigeration cycle|vapou?r[ -]compression refrigeration)(?: works?)?/),
+    actions: {
+      absorb: 'Follow cold refrigerant through the inside coil as it absorbs heat from the food compartment.',
+      compress: 'Follow vapor into the compressor at the bottom, where pressure and temperature rise.',
+      release: 'Trace the hot refrigerant through the outside coil as heat escapes into the room.',
+      expand: 'Pass liquid through the top expansion valve and follow the cooled mixture into the inside coil.',
+    },
+  },
+  heart: {
+    topic: new RegExp(heartSubject.source + '|' + pumpingQuestion.source, 'i'),
+    actions: {
+      return: 'Follow oxygen-poor blood from the body into the right atrium and down to the right ventricle.',
+      lungs: 'Trace blood from the right ventricle to the lungs where it picks up oxygen.',
+      fill: 'Follow oxygen-rich blood from the lungs into the left atrium and down to the left ventricle.',
+      pump: 'Watch the left ventricle contract and drive blood through the aorta to the body.',
+    },
+  },
+  zipper: {
+    topic: /^(?:how (?:does )?)?(?:a |the )?(?:zipper|zip fastener)s?(?: works?| joins? (?:two rows of )?teeth| closes?| opens? and closes?)?$/i,
+    actions: {
+      separate: 'Show two separated rows of alternating teeth above a zipper slider.',
+      guide: 'Move the slider upward and guide the fabric edges toward one another.',
+      lock: 'Continue upward as alternating teeth interlock behind the slider.',
+      unzip: 'Reverse the slider to separate the joined rows with the wedge.',
+    },
+  },
+  pinhole: {
+    topic: /^(?:(?:why|how) (?:does )?)?(?:a |the )?pinhole cameras?(?: works?| (?:flips?|inverts?) (?:an? |the )?images?)?$/i,
+    actions: {
+      box: 'Show a two-color upright arrow facing a dark camera box with one tiny opening.',
+      top: 'Trace the golden ray from the top of the arrow through the opening to the lower screen.',
+      bottom: 'Trace the cyan ray from the bottom through the same opening to the upper screen.',
+      image: 'Reveal the inverted arrow on the screen where the two rays arrive.',
+    },
+  },
+  pendulum: {
+    topic: /^(?:how (?:does )?)?(?:a |the )?(?:simple )?pendulums?(?: works?| swings?| transfers? energy| converts? energy)?$/i,
+    actions: {
+      raise: 'Raise the bob leftward on a taut string, increasing potential energy.',
+      fall: 'Release the bob and follow its arc to the lowest point as kinetic energy increases.',
+      climb: 'Follow the bob to the right turning point as it slows down.',
+      swing: 'Watch an ideal frictionless pendulum exchange potential and kinetic energy over repeated swings.',
+    },
+  },
+  pulley: {
+    topic: /^(?:how (?:does )?)?(?:a |the )?(?:single )?fixed pulleys?(?: works?| changes? (?:the )?direction of force)?$/i,
+    actions: {
+      setup: 'Show a rope over a fixed wheel, connecting a box on the left to a handle on the right.',
+      pull: 'Pull the right handle down as the wheel rotates clockwise and the load rises.',
+      lift: 'Continue pulling, highlighting equal travel in opposite directions.',
+      lower: 'Let the handle rise under control as the load descends and the wheel reverses.',
+    },
+  },
 };
 
 /** @typedef {{lesson: keyof typeof lessons, step: string}} Simulation */
@@ -50,7 +116,8 @@ export function isSimulation(value) {
 }
 
 function matchLesson(title) {
-  return Object.entries(lessons).find(([, lesson]) => lesson.topic.test(title));
+  const normalized = title.trim().replace(/[.!?]+$/, '').trim().replace(/\s+/g, ' ');
+  return Object.entries(lessons).find(([, lesson]) => lesson.topic.test(normalized));
 }
 
 export function lessonFor(title) {

@@ -1,5 +1,4 @@
 import { browserMode } from "./browser-export.js";
-import { isSimulation } from "../prototype/lesson-motion.mjs";
 import { NarrationPicker } from "./narration-picker.js";
 import { narrationLabel, type VoicePreset } from "./render-types.js";
 import { StudioHeader } from "./studio-header.js";
@@ -10,7 +9,7 @@ import { ApiError, errorMessage, readApi } from "./studio-api.js";
 import { checkStoryboardRender } from "./storyboard-render.js";
 import type { Storyboard, StoryboardJob } from "./storyboard-types.js";
 import { IllustratedGraphic } from "../prototype/illustrated-video.jsx";
-import { illustrationMotionFrames, isIllustration, type Illustration } from "../prototype/illustrated-motion.mjs";
+import { illustrationPreviewFrames, isIllustration, type Illustration } from "../prototype/illustrated-motion.mjs";
 import { estimateMotionFrames, FPS } from "../prototype/timeline.mjs";
 import { bridgeVisualLabels } from "./bridge-measurement-data.mjs";
 
@@ -152,7 +151,7 @@ function IllustrationPreview({ illustration, title, availableFrames }: {
 }) {
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const previewFrames = isSimulation(illustration) ? availableFrames : Math.min(illustrationMotionFrames, availableFrames);
+  const previewFrames = illustrationPreviewFrames(illustration, availableFrames);
 
   useEffect(() => {
     if (!playing) return;

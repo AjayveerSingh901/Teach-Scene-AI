@@ -13,7 +13,7 @@ const colors = {
   green: '#72cf9b', amber: '#f8cc75', orange: '#f19557', red: '#f07983', gray: '#99a7b8',
 };
 
-function Shape({object, width, height}) {
+function Shape({object, width, height, flowOffset}) {
   const fill = colors[object.color];
   switch (object.shape) {
     case 'ellipse':
@@ -26,6 +26,10 @@ function Shape({object, width, height}) {
         if (index % 2 === 0) pairs.push([(point / 100 - .5) * width, (object.points[index + 1] / 100 - .5) * height].join(','));
         return pairs;
       }, []).join(' ');
+      if (object.action === 'flow') return <g fill="none" stroke={fill} strokeLinecap="round" strokeLinejoin="round">
+        <polyline points={points} strokeOpacity=".35" strokeWidth={illustrationFrame.lineStroke}/>
+        <polyline points={points} pathLength="100" strokeDasharray="7 13" strokeDashoffset={flowOffset} strokeWidth={illustrationFrame.lineStroke}/>
+      </g>;
       return object.shape === 'line'
         ? <polyline points={points} fill="none" stroke={fill} strokeWidth={illustrationFrame.lineStroke} strokeLinecap="round" strokeLinejoin="round" />
         : <polygon points={points} fill={fill} />;
@@ -45,7 +49,7 @@ export function IllustratedGraphic({illustration, elapsedFrames, availableFrames
       const pose = illustrationPose(object, elapsedFrames, availableFrames);
       return <g key={index} transform={`translate(${pose.x * width / 100} ${pose.y * height / 100}) scale(${pose.scale})`} opacity={pose.opacity}>
         <g transform={`rotate(${pose.angle})`}>
-          <Shape object={object} width={object.width * width / 100} height={object.height * height / 100} />
+          <Shape object={object} flowOffset={pose.flowOffset} width={object.width * width / 100} height={object.height * height / 100} />
         </g>
       </g>;
     })}

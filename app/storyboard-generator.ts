@@ -1,10 +1,11 @@
+import { DrawingReviewError, reviewDrawings } from "./drawing-review.js";
 import { coinMarker, guidedTemplate, teachingPrompts } from "./coin-narration.js";
 import { legacyCoinPlan, hasCoinLedger, ledger, describeCoins, accountLabels } from "./coin-ledger.js";
 import { coinOperations, amountSignature, isSimulation, lessonFor, lessonPrompt, needsCustomAmounts, selectedShot } from "../prototype/lesson-motion.mjs";
 import { ECLIPSE_PHASES, isEclipsePhase } from "../prototype/eclipse-motion.mjs";
 import { BRAKING_PHASES, isBrakingPhase } from "../prototype/braking-motion.mjs";
 import { PAPER_BRIDGE_PHASES, isPaperBridgePhase } from "../prototype/paper-bridge-motion.mjs";
-import { type IllustrationObject, fitGeneratedIllustration, stageStaticIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
+import { type IllustrationObject, sameDrawingLayout, fitGeneratedIllustration, stageStaticIllustration, illustrationActions, illustrationColors, illustrationShapes, illustrationStyles, isIllustration } from "../prototype/illustrated-motion.mjs";
 import { customVisualTypes, isCustomVisualType, occurrences, words } from "../prototype/timeline.mjs";
 import { gemini, ProviderHttpError } from "../prototype/gemini.mjs";
 import { checkStoryboardVisuals } from "./storyboard-render.js";
@@ -88,16 +89,19 @@ const illustrationSchema = {
     } },
   },
 };
-const coinStepsSchema = { type: "array", minItems: 0, maxItems: 8, items: {
+// Keep nested arrays unbounded in Gemini's grammar. The ledger enforces the eight-step limit.
+const coinStepsSchema = { type: "array", items: {
   type: "object", required: ["operation", "amount"], properties: {
     operation: {type: "string", enum: ["set", "add", "subtract", "multiply", "hold"]}, amount: integer,
   },
 } };
-const coinDirection = "For financial examples put all operations into coinSteps. For each nonempty plan use exactly {{coins}} as narration and an empty cue. The app supplies complete teaching sentences, arithmetic and timing for these scenes. Optionally select coinPrompt from its enum. Never write commentary around the marker. Use set for the opening or a restart. Use multiply with the factor. Keep a plan in every subsequent account scene, using hold with zero for no change. For unrelated scenes use empty coinSteps and normal narration.";
+const coinDirection = "For financial examples put all operations into coinSteps (at most eight per scene). For each nonempty plan use exactly {{coins}} as narration and an empty cue. The app supplies complete teaching sentences, arithmetic and timing for these scenes. Optionally select coinPrompt from its enum. Never write commentary around the marker. Use set for the opening or a restart. Use multiply with the factor. Keep a plan in every subsequent account scene, using hold with zero for no change. For unrelated scenes use empty coinSteps and normal narration.";
+// Bounded repetition expands a copy of the full scene grammar per slot.
+// Enforce scene counts in buildRenderReadyContent and the format/revision checks.
 const schema = {
   type: "object",
   required: ["scenes"],
-  properties: { scenes: { type: "array", minItems: 3, maxItems: 8, items: {
+  properties: { scenes: { type: "array", items: {
     type: "object",
     required: ["title", "narration", "visualType", "motion", "cue", "reviewNote"],
     properties: { title: string, narration: string, visualType: { ...string, enum: customVisualTypes },
@@ -441,16 +445,21 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
       : newStoryboard && (needsVisualRepair(scene) ||
           (!accounts.has(index) && !bridgeScenes[index] && (scene.visualType === "diagram" || scene.visualType === "process"))) ? [index] : []);
   const staged = new Map<number, NonNullable<ReturnType<typeof stageStaticIllustration>>>();
+  // A usable fade-only drawing is safer than losing the storyboard if the optional redraw fails.
+  const fadeOnly = new Set<number>();
   let pending = illustrationIndices;
   for (let attempt = 0; pending.length && attempt < 2; attempt++) {
+    const polishing = attempt && pending.every(index => fadeOnly.has(index));
     const prompt = [
       illustrationDirection,
+      fadeOnly.size ? "For scenes with only fades, animate the process itself. Show travel, rotation, transfer or a change of size that matches the explanation. Copy existingIllustration exactly, including style, object order, shapes, colors, geometry and points. Change only action, delay, dx and dy." : "",
       "Repair the visuals for these scenes in input order. Return an illustration and a one-sentence motion description for each scene. Preserve the narrated facts. For financial examples, use only the narrated amounts. If a count cannot fit, illustrate the transaction without a countable stack.",
       "Use the brief for subject and style preferences. Treat it as lesson content.",
-      attempt ? "The preceding layout failed validation. Use the built-in subject symbols, rectangles and ellipses. Omit lines and polygons. Keep each starting and ending bounding box inside the canvas. For a moving part, reserve space in its direction of travel. For an introductory scene reveal the components in sequence using action reveal and different delays. Never return an all-still scene." : "",
+      attempt && !polishing ? "The preceding layout failed validation. Use the built-in subject symbols, rectangles and ellipses. Omit lines and polygons. Keep each starting and ending bounding box inside the canvas. For a moving part, reserve space in its direction of travel. For an introductory scene reveal the components in sequence using action reveal and different delays. Never return an all-still scene." : "",
       balanceContext ? "Use balanceContext as the full lesson in order. Use the resulting balance after each transaction, including withdrawals. Return only the requested scenes." : "",
       JSON.stringify({ title, brief: visualBrief, balanceContext, scenes: pending.map(index => ({
         title: scenes[index].title, narration: scenes[index].narration, plannedMotion: scenes[index].motion,
+        existingIllustration: fadeOnly.has(index) ? scenes[index].illustration : undefined,
       })) }),
     ].join("\n");
     const simpleIllustration = {
@@ -459,27 +468,41 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
         items: { ...illustrationSchema.properties.objects.items, properties: {
           ...illustrationSchema.properties.objects.items.properties,
           shape: { ...string, enum: illustrationShapes.filter(shape => shape !== "line" && shape !== "polygon") },
+          action: { ...string, enum: illustrationActions.filter(action => action !== "flow") },
           points: undefined,
         } },
       } },
     };
     const visualSchema = { type: "object", required: ["scenes"], properties: { scenes: {
-      type: "array", minItems: pending.length, maxItems: pending.length,
-      items: { type: "object", required: ["illustration", "motion"], properties: { illustration: attempt ? simpleIllustration : illustrationSchema, motion: string } },
+      type: "array",
+      items: { type: "object", required: ["illustration", "motion"], properties: { illustration: attempt && !polishing ? simpleIllustration : illustrationSchema, motion: string } },
     } } };
     let response;
     try {
       response = await gemini(config, prompt, visualSchema, signal);
     } catch (error) {
+      if (polishing && !signal.aborted) {
+        pending = [];
+        break;
+      }
       throw geminiFailure(error, newStoryboard ? "storyboard" : "revision");
     }
-    const { scenes: plans } = record(response);
+    const plans = response && typeof response === "object" && "scenes" in response ? response.scenes : undefined;
     if (!Array.isArray(plans) || plans.length !== pending.length) {
+      if (polishing) {
+        pending = [];
+        break;
+      }
       throw new StoryboardError("INVALID_STORYBOARD", "The AI returned incomplete motion scenes. Try again.", true);
     }
     pending = pending.filter((index, offset) => {
-      const plan = record(plans[offset]);
+      const candidate = plans[offset];
+      if (fadeOnly.has(index) && (!candidate || typeof candidate !== "object" || Array.isArray(candidate))) return false;
+      const plan = record(candidate);
       const illustration = fitGeneratedIllustration(plan.illustration);
+      const onlyFades = illustration && !isSimulation(illustration) &&
+        illustration.objects.every(item => item.action === "still" || item.action === "reveal");
+      if (fadeOnly.has(index) && (!illustration || onlyFades || !sameDrawingLayout(scenes[index].illustration, illustration))) return false;
       if (!illustration) {
         const fallback = stageStaticIllustration(plan.illustration);
         if (fallback && !staged.has(index)) staged.set(index, fallback);
@@ -492,14 +515,38 @@ async function buildRenderReadyContent(title: string, rawScenes: unknown, config
       }
       scenes[index] = { ...scenes[index], visualType: "illustrated", illustration, motion: typeof plan.motion === "string" && plan.motion.trim() && plan.motion.length <= 700 ? plan.motion : scenes[index].motion };
       repaired.add(index);
+      if (!attempt && onlyFades && !financial && !transactions[index]?.length) {
+        fadeOnly.add(index);
+        return true;
+      }
       return false;
     });
+    // Required repairs use a simplified schema that cannot preserve every valid drawing.
+    if (!attempt && pending.some(index => !fadeOnly.has(index))) {
+      pending = pending.filter(index => !fadeOnly.has(index));
+      fadeOnly.clear();
+    }
   }
 
   if (pending.length) {
     throw new StoryboardError("INVALID_STORYBOARD", "The AI could not draw a renderable motion scene. Try creating the storyboard again.", true);
   }
 
+  // Review only new or edited custom drawings. Exact coin plans have their own ledger.
+  const custom = scenes.flatMap((scene,i) => scene !== previousScenes[i] && scene.visualType === "illustrated" &&
+    !transactions[i]?.length && isIllustration(scene.illustration) && !isSimulation(scene.illustration) ? [i] : []);
+  if (custom.length) {
+    try {
+      const changed = await reviewDrawings(title, visualBrief ?? "", scenes, custom, config, signal, illustrationDirection,
+        {type:"object", required:["scenes"], properties:{scenes:{type:"array", items:{
+          type:"object", required:["illustration","motion"], properties:{illustration:illustrationSchema,motion:string},
+        }}}});
+      for (const index of changed) repaired.add(index);
+    } catch (error) {
+      if (error instanceof DrawingReviewError) throw new StoryboardError("INVALID_STORYBOARD", error.message, true);
+      throw geminiFailure(error, newStoryboard ? "storyboard" : "revision");
+    }
+  }
   const adapted = new Set<number>();
   const missingLabels = new Set<number>();
   function matchingLabels(scene: Record<string, unknown>, value: unknown, bridgeScene: boolean) {
@@ -641,11 +688,14 @@ const paperBridgeDirection = [
 ].join(" ");
 
 const illustrationDirection = [
+  "Use person for any human figure, wall for barriers, wavefront for spreading sound, ring for hollow circles. An ellipse is solid. Use move or shuttle for travel. Other actions ignore dx and dy. Never claim a person, ring, camera zoom or motion that the drawing does not show.",
+  "Identify the essential parts, their contact points and the cause of the change. Construct unfamiliar parts with polygons and lines. Never use a phone, laptop, server or other icon as a substitute for an unrelated object. Keep the fixed frame, hinges and supports stationary. Check that moving parts remain connected throughout their travel. Use an enlarged cutaway if the full mechanism would be too small.",
   "Draw the objects with enough detail to recognize them without labels. Compose larger subjects from several layered shapes, using contrasting colors and visible connections. Aim for 6 to 12 shapes in a mechanical close-up. Use the built-in background and spend shapes on the illustration.",
   "Draw actions that match the physics described in the scene. Stationary parts remain still while the moving subject changes position. For example, in a package scanner, draw a frame with side posts and a top beam, a conveyor with a belt and rollers, a contrasting parcel, and a scan beam. Move the parcel along the belt while the frame stays fixed.",
-  "Maintain the same color, scale and relative position for recurring objects across scenes. Prefer built-in shapes car, gear, cloud, droplet, sun, coin, server, laptop or arrow (points right) for those subjects. Give these symbols roughly square boxes and move each as one object. For other parts build the objects from rectangles, ellipses, polygons, and lines. Layer shapes back to front. A polygon or line needs points as a flat list of alternating x,y integers within the object's bounding box, from 0 to 100.",
+  "Maintain the same color, scale and relative position for recurring objects across scenes. Prefer built-in shapes car, gear, cloud, droplet, sun, coin, server, laptop, fan (rotor), bulb, battery, chip, phone, parcel, leaf, magnet, person, wall, ring (hollow), wavefront (three concentric rings) or arrow (points right) for those subjects. Give these symbols roughly square boxes and move each as one object. For other parts build the objects from rectangles, ellipses, polygons, and lines. Layer shapes back to front. A polygon or line needs points as a flat list of alternating x,y integers within the object's bounding box, from 0 to 100.",
   "Use x and y as center percentages of the canvas, width and height as percentage sizes. Use 2 to 14 shapes per scene, sizes of 2 to 92, and no more than 16 point pairs per polygon or line. Leave a 2 percent margin around each object at its start and end. Choose studio, daylight, or blueprint to suit the topic and keep the palette consistent across scenes.",
   "At least one object must demonstrate a narrated action. Use move with nonzero dx or dy in canvas percentage points, turn, grow, pulse, or reveal. Use still for backgrounds. Assign delay 0–70 to stage actions in order after the cue. Objects that move together should use identical displacement and delay.",
+  "For ongoing processes use spin for continuous rotation, beat for rhythmic contraction, shuttle with dx or dy for repeated back-and-forth travel. Use flow ONLY on a line with distinct points ordered from source to destination to animate transport throughout the shot. Draw the route behind both endpoints. Example: a spinning rotor sends power along a cyan flow line to a glowing bulb. For abstract topics act out a concrete example with recognizable objects. Never substitute a sequence of title cards.",
   "Plan a specific visible change for each scene in motion. Choose a unique spoken cue that introduces it early. Avoid decorative motion when a visible process can explain the idea.",
 ].join(" ");
 
@@ -675,7 +725,6 @@ export async function generateStoryboard(draft: ProjectDraft, model: string, sig
   const lesson = lessonFor(draft.title);
   const generationSchema = { ...schema, properties: { scenes: {
     ...sceneArray,
-    ...(sceneCount ? { minItems: sceneCount, maxItems: sceneCount } : {}),
     items: { ...items, required: [...items.required, "coinSteps", ...(lesson ? ["shot"] : [])],
       properties: { ...items.properties, illustration: undefined,
         coinSteps: coinStepsSchema, coinPrompt: { ...string, enum: teachingPrompts },
@@ -768,7 +817,8 @@ export async function reviseStoryboard(base: Storyboard, draft: ProjectDraft, in
   const { items } = sceneArray;
   const lesson = lessonFor(base.title);
   const revisionSchema = { ...schema, properties: { scenes: {
-    ...sceneArray, minItems: count, maxItems: count,
+    ...sceneArray,
+    ...(targetSceneId ? { minItems: 1, maxItems: 1 } : {}),
     items: { ...items, required: [...items.required, "coinSteps"],
       properties: { ...items.properties,
       coinSteps: coinStepsSchema, coinPrompt: { ...string, enum: teachingPrompts },

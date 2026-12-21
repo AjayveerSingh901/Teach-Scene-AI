@@ -4,6 +4,7 @@ Last reviewed 15 December 2026. Read [project status](PROJECT-STATUS.md) for imp
 
 | Decision | State | Reason and consequence |
 | --- | --- | --- |
+| Hybrid motion graphics in V1, 20 December 2026 | Local | Reuse named simulations for well-defined mechanisms and validated vector objects for other subjects. Drive both from narration frames. Retry fade-only custom scenes within the existing two drawing attempts and preserve usable artwork when the optional redraw fails. Keep existing approved scenes and website design. |
 | Public sign-up and real generation for each creator | Product requirement | Protect project ownership and private media. A demo-only experience or a worker tied to the owner’s laptop would limit independent use. |
 | Topic title plus optional explanation | Implemented | Keep the entry flow short. Create storyboard persists the idea and starts generation. Preserve legacy draft content when editing. |
 | Review before rendering | Implemented | Gemini generates narration and visual instructions. Keep revisions and identify the exact storyboard used by each render, including after failure. |

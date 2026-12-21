@@ -1,8 +1,8 @@
 import {isSimulation} from './lesson-motion.mjs';
 export const illustrationStyles = /** @type {const} */ (['studio', 'daylight', 'blueprint']);
-export const illustrationShapes = /** @type {const} */ (['ellipse', 'rectangle', 'polygon', 'line', 'car', 'gear', 'cloud', 'droplet', 'sun', 'coin', 'server', 'laptop', 'arrow']);
+export const illustrationShapes = /** @type {const} */ (['ellipse', 'rectangle', 'polygon', 'line', 'car', 'gear', 'cloud', 'droplet', 'sun', 'coin', 'server', 'laptop', 'arrow', 'fan', 'bulb', 'battery', 'chip', 'phone', 'parcel', 'leaf', 'magnet', 'person', 'ring', 'wavefront', 'wall']);
 export const illustrationColors = /** @type {const} */ (['white', 'ink', 'violet', 'blue', 'cyan', 'green', 'amber', 'orange', 'red', 'gray']);
-export const illustrationActions = /** @type {const} */ (['still', 'move', 'grow', 'turn', 'pulse', 'reveal']);
+export const illustrationActions = /** @type {const} */ (['still', 'move', 'grow', 'turn', 'pulse', 'reveal', 'spin', 'beat', 'shuttle', 'flow']);
 export const illustrationFrame = {width: 914, height: 665, lineStroke: 6};
 export const illustrationMotionFrames = 180;
 
@@ -22,6 +22,24 @@ export const illustrationMotionFrames = 180;
  */
 /** @typedef {{style: typeof illustrationStyles[number], objects: IllustrationObject[]}} Drawing */
 /** @typedef {Drawing | import('./lesson-motion.mjs').Simulation} Illustration */
+
+/** @param {Illustration} illustration @param {number} availableFrames */
+export function illustrationPreviewFrames(illustration, availableFrames) {
+  const continuous = isSimulation(illustration) ||
+    illustration.objects.some(item => ['spin', 'beat', 'shuttle', 'flow'].includes(item.action));
+  return continuous ? availableFrames : Math.min(illustrationMotionFrames, availableFrames);
+}
+
+/** @param {unknown} original @param {unknown} candidate */
+export function sameDrawingLayout(original, candidate) {
+  if (!isDrawing(original) || !isDrawing(candidate) || original.style !== candidate.style ||
+      original.objects.length !== candidate.objects.length) return false;
+  return original.objects.every((a, index) => {
+    const b = candidate.objects[index];
+    return a.shape === b.shape && a.color === b.color && a.x === b.x && a.y === b.y &&
+      a.width === b.width && a.height === b.height && JSON.stringify(a.points) === JSON.stringify(b.points);
+  });
+}
 
 const within = (value, minimum, maximum) => Number.isInteger(value) && value >= minimum && value <= maximum;
 
@@ -48,7 +66,9 @@ function isObject(object) {
   if (!within(width, 2, 92) || !within(height, 2, 92) || !within(x, 0, 100) || !within(y, 0, 100) ||
       !within(delay, 0, 70) || !within(dx, -100, 100) || !within(dy, -100, 100)) return false;
   if (!fits(x, y, width, height)) return false;
-  if (action === 'move' && ((!dx && !dy) || !fits(x + dx, y + dy, width, height))) return false;
+  if (action === 'flow' && (shape !== 'line' || !Array.isArray(points) ||
+      !points.some((v, i) => v !== points[i % 2]))) return false;
+  if (translates(action) && ((!dx && !dy) || !fits(x + dx, y + dy, width, height))) return false;
   if (shape === 'polygon' || shape === 'line') {
     const minimum = shape === 'polygon' ? 6 : 4;
     return Array.isArray(points) && points.length >= minimum && points.length <= 32 &&
@@ -56,6 +76,8 @@ function isObject(object) {
   }
   return true;
 }
+
+const translates = action => action === 'move' || action === 'shuttle';
 
 function fits(x, y, width, height) {
   return x - width / 2 >= 2 && x + width / 2 <= 98 &&
@@ -103,7 +125,7 @@ export function fitGeneratedIllustration(value) {
   const groups = new Map();
   objects.forEach((object, index) => {
     // Equal displacement and delay are the generated plan's convention for parts that move together.
-    const key = object.action === 'move' ? [object.dx ?? 0, object.dy ?? 0, object.delay ?? 0].join(',') : index;
+    const key = translates(object.action) ? [object.action, object.dx ?? 0, object.dy ?? 0, object.delay ?? 0].join(',') : index;
     const group = groups.get(key) ?? [];
     group.push(object);
     groups.set(key, group);
@@ -123,7 +145,7 @@ export function fitGeneratedIllustration(value) {
     for (const object of group) {
       object.x += startX;
       object.y += startY;
-      if (object.action === 'move') {
+      if (translates(object.action)) {
         object.dx = endX - startX;
         object.dy = endY - startY;
       }
@@ -134,8 +156,8 @@ export function fitGeneratedIllustration(value) {
 
   // Clamping an outward move at the edge can erase it. Reframe the whole shot
   // using both endpoints so connected parts keep their position and travel.
-  if (!plan.objects.some(object => object.action === 'move')) return null;
-  const endpoints = plan.objects.flatMap(object => object.action === 'move'
+  if (!plan.objects.some(object => translates(object.action))) return null;
+  const endpoints = plan.objects.flatMap(object => translates(object.action)
     ? [object, {...object, x: object.x + (object.dx ?? 0), y: object.y + (object.dy ?? 0)}]
     : [object]);
   const horizontal = translationRange(endpoints, 'x', 'width');
@@ -182,15 +204,20 @@ export function illustrationPose(object, elapsed, availableFrames) {
   const time = Math.max(0, Math.min(1, elapsed / window));
   const progress = Math.max(0, Math.min(1, (time - (object.delay ?? 0) / 100) / .28));
   const eased = progress * progress * (3 - 2 * progress);
+  // Repeat only processes that explicitly request continuous motion. Clock is 30 fps.
+  const frames = Math.max(0, Math.min(elapsed, availableFrames) - window * (object.delay ?? 0) / 100);
+  const travel = object.action === 'shuttle' ? (1 - Math.cos(frames * Math.PI / 60)) / 2 : eased;
   let scale = 1;
-  if (object.action === 'turn') scale = rotationScale(object);
+  if (object.action === 'beat') scale = 1 - .14 * Math.sin(frames * Math.PI / 36) ** 2;
+  if (object.action === 'turn' || object.action === 'spin') scale = rotationScale(object);
   if (object.action === 'grow') scale = .15 + .85 * eased;
   if (object.action === 'pulse') scale = 1 - .22 * Math.sin(progress * Math.PI);
   return {
-    x: object.x + (object.action === 'move' ? (object.dx ?? 0) * eased : 0),
-    y: object.y + (object.action === 'move' ? (object.dy ?? 0) * eased : 0),
+    x: object.x + (translates(object.action) ? (object.dx ?? 0) * travel : 0),
+    y: object.y + (translates(object.action) ? (object.dy ?? 0) * travel : 0),
     scale,
-    angle: object.action === 'turn' ? 360 * eased : 0,
+    flowOffset: object.action === 'flow' ? -frames / 2 : 0,
+    angle: object.action === 'spin' ? frames * 3 : object.action === 'turn' ? 360 * eased : 0,
     opacity: object.action === 'reveal' ? eased : 1,
   };
 }

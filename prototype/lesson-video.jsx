@@ -1,3 +1,5 @@
+import {Fridge, Heart} from './circuit-scenes.jsx';
+import {Zipper, Pinhole, Pendulum, Pulley} from './mechanism-scenes.jsx';
 import React, {useId} from 'react';
 import {clamp, ease, liftPose, inputCylinder} from './lesson-motion.mjs';
 
@@ -86,7 +88,7 @@ function Water({step,t,paint}) {
   </>;
 }
 
-function Network({step,t,paint}) {
+function Network({step,t,paint,frames}) {
   const browser=[154,379], resolver=[462,174], names=[751,174], web=[751,579];
   const route={query:[browser,resolver],lookup:[resolver,names],reply:[names,resolver,browser],connect:[browser,web]}[step];
   const u=ease(t)*(route.length-1);
@@ -94,7 +96,7 @@ function Network({step,t,paint}) {
   const [x,y]=route[n].map((v,i)=>v+(route[n+1][i]-v)*(u-n));
   return <>
     {[ [browser,resolver,names],[browser,web],route ].map((points,i)=>
-      <polyline key={i} points={points.join(' ')} fill="none" stroke={i===2?ice:'#525482'} strokeWidth="5" strokeDasharray="10 10"/>)}
+      <polyline key={i} points={points.join(' ')} fill="none" stroke={i===2?ice:'#525482'} strokeWidth="5" strokeDasharray="10 10" strokeDashoffset={i===2?-frames:0}/>)}
     {[resolver,names,web].map(([a,b],i)=><g key={a+'-'+b} transform={`translate(${a} ${b})`}>
       {repeat(3,j=><g key={j} transform={`translate(0 ${(j-1)*45})`}>
         <rect x="-85" y="-21" width="170" height="41" rx="10" fill={paint('glass')} stroke={ice} strokeWidth="2"/>
@@ -133,7 +135,7 @@ function Interest({step,t,paint}) {
   </>;
 }
 
-const graphics={lift:Lift,water:Water,dns:Network,compound:Interest};
+const graphics={lift:Lift,water:Water,dns:Network,compound:Interest,fridge:Fridge,heart:Heart,zipper:Zipper,pinhole:Pinhole,pendulum:Pendulum,pulley:Pulley};
 export function LessonGraphic({illustration, elapsedFrames, availableFrames}) {
   const id=useId().replace(/:/g,'');
   const paint=name=>'url(#'+id+name+')';
@@ -158,7 +160,7 @@ export function LessonGraphic({illustration, elapsedFrames, availableFrames}) {
       </pattern>
     </defs>
     <rect width="900" height="800" fill={paint('grid')}/>
-    <Graphic step={illustration.step} t={t} paint={paint}/>
+    <Graphic frames={Math.max(0,Math.min(elapsedFrames,availableFrames))} step={illustration.step} t={t} paint={paint}/>
   </svg>;
 }
 
@@ -184,6 +186,44 @@ export function Subject({shape,width,height,fill}) {
     laptop: () => <g fill={fill}><rect x="9" y="14" width="82" height="63" rx="5"/>
       <rect x="14" y="19" width="72" height="53" rx="2" fill={ink}/><path d="M0 79H100L91 88H9Z"/>
       <path d="M25 33L39 45 25 57 M43 57H65" stroke={ice} strokeWidth="5" fill="none"/></g>,
+    fan: () => <g fill={fill}>
+      {repeat(3,i=><path key={i} transform={`rotate(${120*i} 50 50)`} d="M46 50Q23 12 52 2Q69 0 63 14L54 50Z"/>)}
+      <circle cx="50" cy="50" r="10" stroke={ink} strokeWidth="3"/>
+    </g>,
+    bulb: () => <g fill={fill}>
+      <circle cx="50" cy="40" r="40" opacity=".2"/>
+      <path d="M36 73C36 55 19 56 19 37A31 31 0 0 1 81 37C81 56 64 55 64 73Z"/>
+      <path d="M50 72V48L38 35M50 48L62 35" stroke={ink} strokeWidth="4" fill="none"/>
+      <path d="M35 80H65M38 90H62" stroke="white" strokeWidth="6"/>
+    </g>,
+    battery: () => <g fill={fill}><rect x="5" y="24" width="82" height="52" rx="8" stroke="white" strokeWidth="4"/>
+      <path d="M90 40H98V60H90Z"/><path d="M15 50H35M55 50H75M65 40V60" stroke={ink} strokeWidth="6"/></g>,
+    chip: () => <g fill={fill}>{repeat(4,i=><path key={i} transform={`rotate(${90*i} 50 50)`}
+      d="M27 3V21M42 3V21M57 3V21M72 3V21" stroke={fill} strokeWidth="7"/>)}
+      <rect x="15" y="15" width="70" height="70" rx="8"/><rect x="29" y="29" width="42" height="42" rx="4" fill={ink}/></g>,
+    phone: () => <g fill={fill}><rect x="22" y="3" width="56" height="94" rx="9"/>
+      <rect x="27" y="12" width="46" height="71" rx="3" fill={ink}/><circle cx="50" cy="90" r="4" fill={ink}/></g>,
+    parcel: () => <g fill={fill}><path d="M6 24L50 4L94 24V75L50 96L6 75Z"/>
+      <path d="M6 24L50 45L94 24V75L50 96V45" fill={ink} fillOpacity=".25" stroke={ink} strokeWidth="3"/>
+      <path d="M28 14L72 35V54" fill="none" stroke="white" strokeWidth="8"/></g>,
+    leaf: () => <g><path d="M16 81Q0 15 94 6Q87 99 16 81" fill={fill}/>
+      <path d="M5 94L77 23M34 65L31 40M50 51L73 54" fill="none" stroke={ink} strokeWidth="4"/></g>,
+    magnet: () => <g fill="none" strokeWidth="24"><path d="M20 29V56A30 30 0 0 0 80 56V29" stroke={fill}/>
+      <path d="M20 29V6M80 29V6" stroke="white"/></g>,
+    person: () => <g fill={fill}>
+      <circle cx="50" cy="15" r="13"/>
+      <path d="M38 33Q50 27 62 33L75 56M38 33L25 56M40 52L35 93M60 52L65 93" stroke={fill} fill="none" strokeWidth="10" strokeLinecap="round"/>
+      <rect x="36" y="31" width="28" height="34" rx="8"/>
+    </g>,
+    ring: () => <circle cx="50" cy="50" r="46" fill="none" stroke={fill} strokeWidth="6"/>,
+    wavefront: () => <g stroke={fill} strokeWidth="4" fill="none">
+      {[20,33,46].map(r=><circle key={r} cx="50" cy="50" r={r}/>)}
+    </g>,
+    wall: () => <g fill={fill}>
+      {repeat(5,i=><g key={i} transform={'translate(0 '+(i*20)+')'}>
+        {(i%2?[0,25,75]:[0,50]).map(x=><rect key={x} x={x+1} y="1" width={i%2&&x!==25?23:48} height="18" rx="2"/>)}
+      </g>)}
+    </g>,
     arrow: () => <path d="M3 41H58V20L98 50 58 80V59H3Z" fill={fill}/>,
   };
   return <svg x={-width/2} y={-height/2} width={width} height={height} viewBox="0 0 100 100">

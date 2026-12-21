@@ -1044,3 +1044,33 @@ Windows passed 76 tests, typechecking, both builds, startup rejection of unsafe 
 Updated app/atlas-media.ts, atlas-workspace.ts, atlas-renders.ts and server.ts. Startup and readiness require a resolved region and a signed GetBucketVersioning response with status Enabled when S3 is configured. Library pages read project records, counts and job details in one snapshot session. Added prototype/s3-readiness.test.mjs and extended scripts/check-atlas-ideas.mjs. Updated README, decisions, system design, handover, status and roadmap.
 
 Windows passed all 77 tests, typechecking, production and video builds, readiness probes and disposable MongoDB checks. Missing region stopped startup. A loopback S3 test endpoint exercised signed requests, failed credentials, denial, suspended versioning, HTTP 503 readiness and recovery. A forced final-chunk commit during a library read kept the response consistent. Local Chrome with cached Kokoro and disk storage completed a 66.54-second 1080 x 1920 MP4 after refreshes. Sampled four captioned frames and audio. No narration changes or deployment. Next verify AWS region, s3:GetBucketVersioning, object permissions and a real versioned export on the hosted candidate.
+
+## 20 December 2026 - Local hybrid motion graphics
+
+- Extended prototype/lesson-motion.mjs and prototype/lesson-video.jsx with prototype/circuit-scenes.jsx for two four-shot simulations, animated DNS routes and eight new reusable symbols. Added spin, beat, shuttle and directional line flow to prototype/illustrated-motion.mjs and prototype/illustrated-video.jsx. Updated app/storyboard-generator.ts to request visible processes and selectively redraw fade-only drawings. Updated prototype/lesson-motion.test.mjs, status, handover and decisions.
+- npm.cmd run typecheck, npm.cmd test (78 passed), npm.cmd run build and git diff --check passed. Simulated Gemini covered selection, approval, redraw and fallback. Inspected eight SVG shots. The first 30-second QA fixture correctly failed the duration check. Extended the narration and rendered four prepared scenes using local Kokoro and the Chrome browser encoder. The local artifacts/hybrid/preview.mp4 contains 2147 frames at 720 x 1280. Encoding took 45.5 seconds. FFprobe reported video 71.567 seconds and audio 71.573 seconds, both starting at zero. Reviewed exported frames and captions for DNS, refrigeration, heart and wind power and sampled heart narration.
+- Next run live local Gemini with new topics and review motion accuracy before V2. No deployment or production changes.
+
+## 21 December 2026 - Animation review fixes
+
+- app/storyboard-generator.ts and prototype/illustrated-motion.mjs guard optional motion retries against layout changes. Required repairs take priority in mixed batches. app/storyboard-review.tsx previews continuous actions to the scene end. prototype/lesson-motion.mjs recognizes heart questions and trailing punctuation.
+- Local Windows typecheck, app and video builds and all 78 tests passed, including mock generation and timing checks in prototype/lesson-motion.test.mjs. No new MP4, live Gemini request or deployment.
+- Next compare a live generated continuous scene in review and export.
+
+## 21 December 2026 - Topic selection and live generation
+
+- Staged prototype/circuit-scenes.jsx. Updated prototype/lesson-motion.mjs to require a full subject match for both circuit lessons, with positive and misleading titles covered in prototype/lesson-motion.test.mjs. Updated app/storyboard-generator.ts after Gemini rejected the bounded scene grammar with HTTP 400. Local checks retain count limits. A scoped edit initially returned multiple scenes, so targeted requests still constrain the response to one scene.
+- Windows typecheck, app and video builds, and 79 tests passed. Live Gemini generated four custom magnet scenes and four named heart scenes. A targeted heart revision passed. Local Kokoro and Chrome produced artifacts/topic-qa/preview.mp4 in the ignored QA directory. FFprobe showed 720 x 1280 H.264 at 69.833 seconds and AAC at 69.845 seconds. Sampled four frames with captions and three seconds of audio.
+- No deployment. Next verify the hosted generation and export workflow on the release revision.
+- During verification prototype/lesson-video.jsx gained a dependency on prototype/mechanism-scenes.jsx. Staged that module and repeated both builds, typechecking and all 79 tests successfully. The live smoke tests predate this addition.
+
+## 21 December 2026 - Local live motion review
+
+- Extended app/storyboard-generator.ts, app/drawing-review.ts, prototype/lesson-motion.mjs, prototype/lesson-video.jsx, prototype/mechanism-scenes.jsx, prototype/illustrated-motion.mjs and prototype/lesson-motion.test.mjs. Updated status and handover. Local validation checks the returned counts. New and changed custom drawings outside the exact coin ledger get a batched review, one targeted redraw when necessary and a second verdict. Remaining issues stop the storyboard with a scene number.
+- Live Gemini generated four shots each for a zipper, pinhole camera, pendulum and fixed pulley. Earlier unconstrained plans detached the bob and load, so those subjects now use connected geometry. A separate canyon echo test used the custom drawing path and a live redraw. Checked frames locally in Chrome and exercised all five interactive previews. Chrome encoded the live zipper lesson with local Kokoro in 78.4 seconds. Checked four captioned frames and sampled narration. The 720 x 1280 MP4 has 83.667 seconds of video and 83.669 seconds of audio, both starting at zero. QA files are ignored under artifacts/motion-fix. Typecheck, build, 79 tests and whitespace checks passed locally. Mock tests include unrelated icons, targeted corrections and repeated rejection.
+- Review checks sampled geometry and language. It cannot guarantee accuracy for every subject. Next check more unfamiliar mechanisms and measure latency. No hosted verification or deployment.
+
+## 21 December 2026 - Release packaging and heart pump titles
+
+- Included app/drawing-review.ts and the complete prototype/mechanism-scenes.jsx in the staged release. Updated prototype/lesson-motion.mjs and prototype/lesson-motion.test.mjs to distinguish device titles from questions about pumping blood. Mock generation checks that an unrelated named shot cannot override custom selection.
+- Verified on Windows with git checkout-index in an isolated artifacts folder. The initial build required a local Tailwind install. After npm ci, typecheck, application build, video bundle and 79 tests passed. Direct checks confirmed both reported titles select custom drawings. No fresh live generation, MP4 or deployment. Next verify the hosted release workflow.
